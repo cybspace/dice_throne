@@ -394,12 +394,12 @@ export class InteractiveTutorial {
           <span>Все 6 умений видны сразу. Клик по любой полоске открывает описание; на готовом умении жмите <strong>ПРИМЕНИТЬ</strong>.</span>
         </div>
         <div class="tut-ctrl-row">
-          <span class="tut-ctrl-key">Чат | Бой</span>
-          <span>5 уникальных эмоций-пиктограмм вашего героя (облачко реплики под портретом) и подробный лог боя во вкладке <strong>Бой</strong>.</span>
+          <span class="tut-ctrl-key">Бросок и кнопка CP</span>
+          <span>Главная кнопка слева бросает кости и применяет умения; кнопка <strong>CP (6)</strong> справа мгновенно открывает ваши тактические карты (подсвечивается в Окне реакции).</span>
         </div>
         <div class="tut-ctrl-row">
           <span class="tut-ctrl-key">Нижний док</span>
-          <span><strong>КНИГА</strong> — скиллы обоих героев; <strong>КАРТЫ (6)</strong> — тактические карты с остатком зарядов; <strong>МЕНЮ</strong> — звук, инструкция и выход.</span>
+          <span><strong>КНИГА</strong> — скиллы обоих героев; <strong>ЧАТ</strong> — 5 реакций-эмоций героя и лог боя; <strong>МЕНЮ</strong> — звук, инструкция, обновление и выход.</span>
         </div>
       </div>
     `;

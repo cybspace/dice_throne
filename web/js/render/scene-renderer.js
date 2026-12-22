@@ -66,13 +66,10 @@ export class SceneRenderer {
       btnCardConfirm: document.getElementById('btn-card-confirm'),
       btnCardCancel: document.getElementById('btn-card-cancel'),
       skillRows: document.getElementById('skill-rows'),
-      tabFeedChat: document.getElementById('tab-feed-chat'),
-      tabFeedBattle: document.getElementById('tab-feed-battle'),
-      arenaEmotes: document.getElementById('arena-emotes'),
-      arenaFeed: document.getElementById('arena-feed'),
       btnPrimaryCta: document.getElementById('btn-primary-cta'),
+      btnActionCards: document.getElementById('btn-action-cards'),
       btnDockBook: document.getElementById('btn-dock-book'),
-      btnDockCards: document.getElementById('btn-dock-cards'),
+      btnDockChat: document.getElementById('btn-dock-chat'),
       btnDockSettings: document.getElementById('btn-dock-settings'),
       spectatorPill: document.getElementById('spectator-pill'),
       reconnectBanner: document.getElementById('reconnect-banner'),
@@ -119,19 +116,10 @@ export class SceneRenderer {
       }
     });
 
+    this.els.btnActionCards?.addEventListener('click', () => this.cb.onOpenCards());
     this.els.btnDockBook?.addEventListener('click', () => this.cb.onOpenBook());
-    this.els.btnDockCards?.addEventListener('click', () => this.cb.onOpenCards());
+    this.els.btnDockChat?.addEventListener('click', () => this.cb.onOpenChat());
     this.els.btnDockSettings?.addEventListener('click', () => this.cb.onOpenSettings());
-
-    this.els.tabFeedChat?.addEventListener('click', () => {
-      this.feedTab = 'chat';
-      this.cb.onClearUnreadChat?.();
-      this.cb.onRequestRender();
-    });
-    this.els.tabFeedBattle?.addEventListener('click', () => {
-      this.feedTab = 'battle';
-      this.cb.onRequestRender();
-    });
   }
 
   resetTurnSelection() {
@@ -262,17 +250,9 @@ export class SceneRenderer {
 
     this._renderSkillRows(activeHero, evals, { canApplySkill });
 
-    // 4. Compact Tabbed Emote Pictograms / Battle Log Tray
-    this._renderFeed(state.log, {
-      selfHero,
-      unreadChat,
-      isSpectator,
-    });
-
-    // 5. Crimson-Gold Primary CTA
+    // 4. Primary Action Row (Roll CTA + Tactical CP Cards button)
     this._renderCta(state, { canAct, isSpectator, evals });
 
-    // 6. Bottom 3-Icon Iron Dock
     const hasFiveDice = state.dice.length === 5;
     const isSelfOffense =
       (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
@@ -286,11 +266,19 @@ export class SceneRenderer {
         (isSelfReaction && hasPlayableCard(selfP, 'reaction', hasFiveDice)));
     const totalCardsLeft = getTotalCardCharges(selfP.cardCharges);
 
-    this.els.btnDockCards.classList.toggle(
-      'highlight',
-      Boolean(canPlayAnyCard && isSelfReaction)
-    );
-    this.els.btnDockCards.innerHTML = `${svgIcon('ui-cards')}<span>КАРТЫ (${totalCardsLeft})</span>`;
+    if (this.els.btnActionCards) {
+      this.els.btnActionCards.classList.toggle('highlight', Boolean(canPlayAnyCard && isSelfReaction));
+      this.els.btnActionCards.classList.toggle('ready-offense', Boolean(canPlayAnyCard && isSelfOffense));
+      this.els.btnActionCards.disabled = Boolean(isSpectator);
+      this.els.btnActionCards.innerHTML = `${svgIcon('ui-cards')}<span>CP (${totalCardsLeft})</span>`;
+    }
+
+    // 5. Bottom 3-Icon Iron Dock (КНИГА | ЧАТ | МЕНЮ)
+    if (this.els.btnDockChat) {
+      const unread = unreadChat || 0;
+      this.els.btnDockChat.classList.toggle('highlight', unread > 0);
+      this.els.btnDockChat.innerHTML = `${svgIcon('ui-chat')}<span>${unread > 0 ? `ЧАТ (${unread})` : 'ЧАТ'}</span>`;
+    }
   }
 
   _renderPlayerCard(el, { player, hero, name, isActive, side }) {
@@ -654,59 +642,6 @@ export class SceneRenderer {
         if (found) this.cb.onInspectSkill(hero, found.skill);
       });
     });
-  }
-
-  _renderFeed(logEntries, { selfHero, unreadChat, isSpectator }) {
-    const isChat = this.feedTab === 'chat';
-    this.els.tabFeedChat?.classList.toggle('active', isChat);
-    this.els.tabFeedBattle?.classList.toggle('active', !isChat);
-    this.els.tabFeedChat?.classList.toggle('has-unread', !isChat && unreadChat > 0);
-    if (this.els.tabFeedChat) {
-      this.els.tabFeedChat.textContent = !isChat && unreadChat > 0 ? `Чат (${unreadChat})` : 'Чат';
-    }
-
-    // Chat tab: ONLY 5 inked gothic pictograms (zero text box!)
-    if (this.els.arenaEmotes) {
-      const showEmotes = isChat && !isSpectator && selfHero && Array.isArray(selfHero.emotes);
-      this.els.arenaEmotes.style.display = showEmotes ? 'grid' : 'none';
-      if (showEmotes && this.els.arenaEmotes.dataset.heroId !== selfHero.id) {
-        this.els.arenaEmotes.dataset.heroId = selfHero.id;
-        this.els.arenaEmotes.innerHTML = selfHero.emotes
-          .map(
-            (em) =>
-              `<button type="button" class="emote-icon-btn" data-emote-id="${em.id}" title="${em.label}: ${escapeHtml(em.text)}" aria-label="${em.label}">${svgIcon(em.icon)}</button>`
-          )
-          .join('');
-        this.els.arenaEmotes.querySelectorAll('[data-emote-id]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const found = selfHero.emotes.find((e) => e.id === btn.dataset.emoteId);
-            if (found) this.cb.onSendChat?.(found.text);
-          });
-        });
-      }
-    }
-
-    // Battle tab: Combat log ONLY
-    if (this.els.arenaFeed) {
-      this.els.arenaFeed.classList.toggle('visible', !isChat);
-      if (!isChat) {
-        const entries = logEntries || [];
-        const html = entries.length
-          ? entries
-              .slice(-30)
-              .map(
-                (l) =>
-                  `<div class="feed-line ${l.tone || ''}"><strong>Р${l.round || 1}:</strong> ${escapeHtml(l.text)}</div>`
-              )
-              .join('')
-          : '<div class="feed-line">Сделайте первый бросок костей!</div>';
-        if (this.els.arenaFeed.dataset.lastHtml !== html) {
-          this.els.arenaFeed.dataset.lastHtml = html;
-          this.els.arenaFeed.innerHTML = html;
-          this.els.arenaFeed.scrollTop = this.els.arenaFeed.scrollHeight;
-        }
-      }
-    }
   }
 
   _renderCta(state, { canAct, isSpectator, evals }) {

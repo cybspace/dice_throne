@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.6';
+const APP_VERSION = 'v0.5.7';
 
 class DiceThroneApp {
   constructor() {
@@ -134,6 +134,7 @@ class DiceThroneApp {
       onInspectStatus: (statusId) => this.inspector.openStatus(statusId),
       onOpenBook: () => this.openSkillBook(),
       onOpenCards: () => this.openCardsDrawer(),
+      onOpenChat: () => this.openChatDrawer(),
       onSendChat: (text) => this.sendLocalChat(text),
       onClearUnreadChat: () => {
         this.unreadChat = 0;
@@ -238,7 +239,7 @@ class DiceThroneApp {
         onChatMessage: (msg) => {
           const curSeq = this.engine ? this.engine.getState().seq : 0;
           this.chatMessages.push({ ...msg, afterSeq: curSeq, order: Date.now() });
-          if (this.renderer.feedTab !== 'chat') {
+          if (!this.inspector.isOpen()) {
             this.unreadChat += 1;
           }
           this.renderer.showSpeechBubble('right', msg.text);

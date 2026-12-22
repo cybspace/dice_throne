@@ -476,7 +476,7 @@ body {
 /* =================== ARENA — DARK GRIMOIRE (2_dark_grimoire_v2.jpg EXACT PROPORTIONS) =================== */
 #screen-arena {
   display: none;
-  grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   gap: 6px;
   padding: 6px 8px 6px;
 }
@@ -1237,7 +1237,7 @@ body {
 .skill-rows {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   overflow-y: auto;
 }
 
@@ -1247,8 +1247,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 46px;
-  padding: 4px 12px 4px 8px;
+  height: 50px;
+  padding: 5px 12px 5px 8px;
   border-radius: 3px;
   background:
     radial-gradient(ellipse at 18% 50%, rgba(255, 246, 224, 0.24), transparent 55%),
@@ -1530,25 +1530,148 @@ body {
 .feed-line.ultimate { border-left-color: #991b1b; background: rgba(153, 27, 27, 0.15); }
 .feed-line.fate { border-left-color: #6b21a8; }
 
-/* 5. Pointed Hexagonal Action Button & 3-Icon Iron Bottom Dock */
+/* 4. Primary Action Row: Hexagonal Roll CTA (left) + Compact CP Cards Button (right) */
 .cta-stack {
   display: flex;
-  justify-content: center;
-  padding: 2px 0;
-  filter: drop-shadow(0 0 12px rgba(217, 78, 36, 0.42)) drop-shadow(0 5px 8px rgba(0, 0, 0, 0.8));
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px;
 }
 
-.cta-stack .btn {
-  width: 82%;
+#btn-primary-cta {
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 44px;
   border-radius: 0;
-  clip-path: polygon(16px 0%, calc(100% - 16px) 0%, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0% 50%);
-  padding: 8px 22px;
+  clip-path: polygon(14px 0%, calc(100% - 14px) 0%, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0% 50%);
+  padding: 8px 16px;
+  font-size: 13.5px;
+  filter: drop-shadow(0 0 10px rgba(217, 78, 36, 0.38)) drop-shadow(0 4px 7px rgba(0, 0, 0, 0.8));
 }
 
-.cta-stack .btn .ico {
-  font-size: 20px;
+#btn-primary-cta .ico {
+  font-size: 18px;
 }
+
+.btn-cp-action {
+  flex: 0 0 auto;
+  min-width: 96px;
+  min-height: 44px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #56422d 0%, #312419 60%, #221912 100%);
+  border: 2px solid #100b09;
+  box-shadow:
+    inset 0 0 0 1.5px #b99053,
+    0 4px 10px rgba(0, 0, 0, 0.72);
+  color: #f6e4bc;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.btn-cp-action .ico {
+  font-size: 17px;
+  color: var(--gold-bright);
+}
+
+.btn-cp-action.ready-offense {
+  box-shadow:
+    inset 0 0 0 1.5px #e6be74,
+    0 0 12px rgba(216, 165, 82, 0.35),
+    0 4px 10px rgba(0, 0, 0, 0.75);
+}
+
+.btn-cp-action.highlight {
+  background: linear-gradient(180deg, #6b21a8 0%, #4c1d95 58%, #341368 100%);
+  box-shadow:
+    inset 0 0 0 1.5px #e9d5ff,
+    0 0 18px rgba(192, 132, 252, 0.75),
+    0 4px 12px rgba(0, 0, 0, 0.8);
+  color: #faf5ff;
+  animation: pulseDot 0.9s infinite;
+}
+
+/* Inked Gothic Emotes inside Chat Modal */
+.emote-modal-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.emote-modal-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #dfd0b2 0%, #bfa882 100%);
+  border: 2px solid #140f0c;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 238, 0.55), 0 2px 5px rgba(0, 0, 0, 0.55);
+  color: #18120e;
+  cursor: pointer;
+}
+
+.emote-modal-btn:active { transform: scale(0.98); }
+
+.emote-modal-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  background: #e9dec8;
+  border: 1.5px solid #140f0c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  flex-shrink: 0;
+}
+
+.emote-modal-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.emote-modal-text strong {
+  font-size: 12px;
+  font-weight: 900;
+  color: #16100c;
+}
+
+.emote-modal-text span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #3d2e20;
+  line-height: 1.25;
+}
+
+.log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.log-item {
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: #171311;
+  border-left: 2.5px solid #7d5f35;
+  font-size: 11px;
+  color: var(--ink-primary);
+}
+
+.log-item.ultimate { border-left-color: #dc2626; }
+.log-item.fate { border-left-color: #a855f7; }
+.log-item.chat { border-left-color: var(--gold-bright); }
 
 .bottom-dock {
   display: grid;

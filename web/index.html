@@ -10,8 +10,8 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/tokens.css?v=0.5.6" />
-  <link rel="stylesheet" href="./css/styles.css?v=0.5.6" />
+  <link rel="stylesheet" href="./css/tokens.css?v=0.5.7" />
+  <link rel="stylesheet" href="./css/styles.css?v=0.5.7" />
 </head>
 <body>
   <div id="app-shell">
@@ -70,7 +70,7 @@
       <div class="home-footer">
         <span id="home-stats">Побед: 0 · Поражений: 0</span>
         <span class="home-footer-right">
-          <span id="home-version">v0.5.6</span>
+          <span id="home-version">v0.5.7</span>
           <button id="btn-home-refresh" type="button" class="home-refresh-btn" title="Сбросить кэш и обновить игру">Обновить</button>
         </span>
       </div>
@@ -209,32 +209,24 @@
         <div id="skill-rows" class="skill-rows"></div>
       </div>
 
-      <!-- 4. Compact Parchment Tab Bar: «Чат» (5 Pictograms ONLY) | «Бой» (Battle Log) -->
-      <div class="feed-panel">
-        <div class="feed-tabs" role="tablist">
-          <button id="tab-feed-chat" type="button" class="feed-tab-btn active" role="tab">Чат</button>
-          <button id="tab-feed-battle" type="button" class="feed-tab-btn" role="tab">Бой</button>
-        </div>
-        <div class="feed-tray">
-          <div id="arena-emotes" class="arena-emotes"></div>
-          <div id="arena-feed" class="arena-feed" aria-live="polite"></div>
-        </div>
-      </div>
-
-      <!-- 5. Crimson-Gold Primary Action Button -->
+      <!-- 4. Primary Action Row: Hexagonal Roll Button (left) + Tactical CP Cards Button (right) -->
       <div class="cta-stack">
         <button id="btn-primary-cta" type="button" class="btn btn-grimoire">БРОСИТЬ КУБЫ</button>
+        <button id="btn-action-cards" type="button" class="btn btn-cp-action" title="Тактические карты CP">
+          <svg class="ico" aria-hidden="true"><use href="#ui-cards"></use></svg>
+          <span>CP (6)</span>
+        </button>
       </div>
 
-      <!-- 6. Bottom 3-Icon Iron Dock -->
+      <!-- 5. Bottom 3-Icon Iron Dock (КНИГА | ЧАТ | МЕНЮ) -->
       <div class="bottom-dock">
         <button id="btn-dock-book" type="button" class="dock-btn" title="Книга умений">
           <svg class="ico" aria-hidden="true"><use href="#ui-book"></use></svg>
           <span>КНИГА</span>
         </button>
-        <button id="btn-dock-cards" type="button" class="dock-btn" title="Тактические карты">
-          <svg class="ico" aria-hidden="true"><use href="#ui-cards"></use></svg>
-          <span>КАРТЫ (6)</span>
+        <button id="btn-dock-chat" type="button" class="dock-btn" title="Эмоции и лог боя">
+          <svg class="ico" aria-hidden="true"><use href="#ui-chat"></use></svg>
+          <span>ЧАТ</span>
         </button>
         <button id="btn-dock-settings" type="button" class="dock-btn" aria-label="Настройки" title="Настройки">
           <svg class="ico" aria-hidden="true"><use href="#ui-gear"></use></svg>
@@ -287,6 +279,6 @@
     <div id="toast" class="toast" role="status"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=0.5.6"></script>
+  <script type="module" src="./js/app.js?v=0.5.7"></script>
 </body>
 </html>

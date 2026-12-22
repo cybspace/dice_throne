@@ -217,13 +217,16 @@ export class CardInspector {
 
         const emotesHtml =
           !isSpectator && hero && Array.isArray(hero.emotes)
-            ? `<div class="emote-list-modal">
+            ? `<div class="emote-modal-grid">
                 ${hero.emotes
                   .map(
                     (em) =>
-                      `<button type="button" class="emote-modal-btn" data-modal-emote="${em.id}">
-                        <strong>${em.label}</strong>
-                        <span>«${escapeHtml(em.text)}»</span>
+                      `<button type="button" class="emote-modal-btn" data-modal-emote="${em.id}" title="${escapeHtml(em.text)}">
+                        <span class="emote-modal-ico">${svgIcon(em.icon)}</span>
+                        <span class="emote-modal-text">
+                          <strong>${em.label}</strong>
+                          <span>«${escapeHtml(em.text)}»</span>
+                        </span>
                       </button>`
                   )
                   .join('')}
