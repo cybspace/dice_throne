@@ -146,6 +146,7 @@ function findBestHoldMask(state, actor) {
 function findBestCardPlay(state, actor, isReaction) {
   const player = state.players[actor];
   if (player.cp < 1 || state.dice.length !== 5) return null;
+  if (!isReaction && state.reactionUsedThisTurn) return null;
 
   const targetActor = isReaction ? state.activePlayer : actor;
   const baseEval = pickBestMatched(state, targetActor, state.dice);

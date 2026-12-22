@@ -129,6 +129,9 @@ export function validateAction(state, action) {
 
     if (isOffensePhase) {
       if (actor !== state.activePlayer) return { ok: false, reason: 'NOT_ACTIVE_PLAYER' };
+      if (state.reactionUsedThisTurn) {
+        return { ok: false, reason: 'DICE_LOCKED_AFTER_REACTION' };
+      }
       if (card.timing !== 'offense' && card.timing !== 'both') {
         return { ok: false, reason: 'WRONG_CARD_TIMING' };
       }

@@ -191,24 +191,41 @@ export async function runAllTests() {
     assertEq(eng.getState().players[1].cp, 0, 'Defender spent 1 CP');
     assertEq(eng.getState().players[1].cardCharges.shift_die, 1, 'shift_die charges decremented 2 -> 1');
 
-    // Verify single-use card exhaustion (aegis_ward has 1 charge)
+    // Attacker MUST NOT be able to modify dice back after defender already reacted!
     const snap2 = eng.exportSnapshot();
     snap2.state.players[0].cp = 4;
     snap2.stateHash = computeStateHash(snap2.state);
     eng.importSnapshot(snap2);
 
-    const aegis1 = eng.applyAction(createAction(5, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
-    assert(aegis1.ok, 'First aegis_ward succeeds');
-    assertEq(eng.getState().players[0].cardCharges.aegis_ward, 0, 'aegis_ward charges exhausted 1 -> 0');
-
-    const aegis2 = eng.applyAction(createAction(6, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
-    assert(!aegis2.ok && aegis2.reason === 'NO_CARD_CHARGES', 'Second aegis_ward rejected with NO_CARD_CHARGES');
+    const lockedTry = eng.applyAction(
+      createAction(5, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'shift_die', dieIndex: 0, delta: -1 })
+    );
+    assert(
+      !lockedTry.ok && lockedTry.reason === 'DICE_LOCKED_AFTER_REACTION',
+      'Attacker cannot modify dice after defender reaction'
+    );
 
     const fallback = eng.applyAction(
-      createAction(6, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'sword_strike' })
+      createAction(5, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'sword_strike' })
     );
     assert(fallback.ok, 'Fallback Удар мечом works');
     assertEq(eng.getState().phase, PHASES.DEFENSE_ROLL, 'Proceeds to DEFENSE_ROLL');
+
+    // Also verify single-use card exhaustion (aegis_ward has 1 charge) during normal offense
+    const eng2 = new GameEngine({ matchSeed: 99999, presetId: 'classic', firstPlayer: 0 });
+    eng2.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: 'berserker' }));
+    eng2.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: 'paladin' }));
+    const s2 = eng2.exportSnapshot();
+    s2.state.players[0].cp = 4;
+    s2.stateHash = computeStateHash(s2.state);
+    eng2.importSnapshot(s2);
+
+    const aegis1 = eng2.applyAction(createAction(3, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
+    assert(aegis1.ok, 'First aegis_ward succeeds');
+    assertEq(eng2.getState().players[0].cardCharges.aegis_ward, 0, 'aegis_ward charges exhausted 1 -> 0');
+
+    const aegis2 = eng2.applyAction(createAction(4, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
+    assert(!aegis2.ok && aegis2.reason === 'NO_CARD_CHARGES', 'Second aegis_ward rejected with NO_CARD_CHARGES');
   });
 
   // 8. 100-Match AI vs AI Balance & Stability (Berserker vs Paladin)

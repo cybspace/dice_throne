@@ -133,9 +133,11 @@ export class CardInspector {
 
   openCardsDrawer({ state, selfIdx, canAct, onSelectCard }) {
     const player = state.players[selfIdx];
-    const isOffense =
+    const isOffensePhase =
       (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
       state.activePlayer === selfIdx;
+    const lockedAfterReaction = isOffensePhase && Boolean(state.reactionUsedThisTurn);
+    const isOffense = isOffensePhase && !lockedAfterReaction;
     const isReaction =
       state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx;
 
@@ -165,10 +167,11 @@ export class CardInspector {
       `;
     }).join('');
 
-    this.bodyEl.innerHTML = `
-      <p style="margin:0">Карты расходуются за дуэль (счётчик оставшихся зарядов справа). CP (+1 в начале хода) тратятся на розыгрыш в свой ход или в Окне реакции.</p>
-      ${items}
-    `;
+    const leadNote = lockedAfterReaction
+      ? '<p style="margin:0;color:#fbbf24"><strong>После реакции соперника кубы зафиксированы</strong> — менять их картами CP в этот ход уже нельзя. Выберите доступное умение.</p>'
+      : '<p style="margin:0">Карты расходуются за дуэль (счётчик оставшихся зарядов справа). CP (+1 в начале хода) тратятся на розыгрыш в свой ход или в Окне реакции.</p>';
+
+    this.bodyEl.innerHTML = `${leadNote}${items}`;
 
     this.bodyEl.querySelectorAll('[data-play-card]').forEach((btn) => {
       btn.addEventListener('click', () => {

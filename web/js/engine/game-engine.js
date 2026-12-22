@@ -343,6 +343,7 @@ export class GameEngine {
     const player = this.state.players[actor];
     const hero = getHeroById(player.heroId);
     const inReaction = this.state.phase === PHASES.REACTION_WINDOW;
+    const offenseHero = getHeroById(this.state.players[this.state.activePlayer].heroId);
 
     player.cp -= card.cost;
     if (player.cardCharges) {
@@ -351,42 +352,49 @@ export class GameEngine {
     player.stats.cardsPlayed += 1;
 
     let detail = '';
+    let oldVal = null;
+    let newVal = null;
+    let oldFaceLabel = '';
+    let newFaceLabel = '';
+
     if (card.id === 'shift_die') {
       const idx = payload.dieIndex;
-      const oldVal = this.state.dice[idx];
-      const newVal = oldVal + payload.delta;
+      oldVal = this.state.dice[idx];
+      newVal = oldVal + payload.delta;
       this.state.dice[idx] = newVal;
-      detail = `куб #${idx + 1}: ${oldVal} → ${newVal}`;
+      oldFaceLabel = offenseHero?.faces[oldVal - 1]?.shortLabel || '';
+      newFaceLabel = offenseHero?.faces[newVal - 1]?.shortLabel || '';
+      detail = `куб #${idx + 1}: ${oldVal} (${oldFaceLabel}) → ${newVal} (${newFaceLabel})`;
     } else if (card.id === 'reroll_one') {
       const idx = payload.dieIndex;
-      const oldVal = this.state.dice[idx];
-      const newVal = this.rng.nextInt(1, 6);
+      oldVal = this.state.dice[idx];
+      newVal = this.rng.nextInt(1, 6);
       this.state.dice[idx] = newVal;
-      detail = `переброс куба #${idx + 1}: ${oldVal} → ${newVal}`;
+      oldFaceLabel = offenseHero?.faces[oldVal - 1]?.shortLabel || '';
+      newFaceLabel = offenseHero?.faces[newVal - 1]?.shortLabel || '';
+      detail = `переброс куба #${idx + 1}: ${oldVal} (${oldFaceLabel}) → ${newVal} (${newFaceLabel})`;
     } else if (card.id === 'set_six') {
       const idx = payload.dieIndex;
-      const oldVal = this.state.dice[idx];
+      oldVal = this.state.dice[idx];
+      newVal = 6;
       this.state.dice[idx] = 6;
-      detail = `куб #${idx + 1}: ${oldVal} → 6`;
+      oldFaceLabel = offenseHero?.faces[oldVal - 1]?.shortLabel || '';
+      newFaceLabel = offenseHero?.faces[5]?.shortLabel || '';
+      detail = `куб #${idx + 1}: ${oldVal} (${oldFaceLabel}) → 6 (${newFaceLabel})`;
     } else if (card.id === 'aegis_ward') {
       this._applyStatus(player, { id: 'armor', stacks: 1 });
       detail = 'получена Броня (-50% урона)';
     }
 
     this._pushLog(`${hero.name} разыгрывает «${card.name}» (${card.cost} CP): ${detail}.`, 'fate');
-    this._emit('CARD_PLAYED', {
-      actor,
-      cardId: card.id,
-      cardName: card.name,
-      cost: card.cost,
-      dieIndex: payload.dieIndex,
-      detail,
-      inReaction,
-    });
+
+    let outcome = card.needsDie ? 'modified' : 'buff';
+    let disruptedName = null;
+    let survivedName = null;
 
     if (inReaction) {
       this.state.reactionUsedThisTurn = true;
-      if (card.needsDie) {
+      if (card.needsDie && this.state.pendingSkill) {
         const attacker = this.state.activePlayer;
         const atkHero = getHeroById(this.state.players[attacker].heroId);
         const evals = evaluateSkills(atkHero, this.state.dice);
@@ -394,23 +402,52 @@ export class GameEngine {
           (e) => e.skill.id === this.state.pendingSkill.skillId && e.matched
         );
         if (stillValid) {
+          outcome = 'survived';
+          survivedName = stillValid.skill.name;
           this.state.pendingSkill = {
             skillId: stillValid.skill.id,
             skill: stillValid.skill,
             tierIndex: stillValid.tierIndex,
             effect: stillValid.effect,
           };
-          this._proceedAfterReaction();
         } else {
-          const disruptedName = this.state.pendingSkill.skill.name;
+          outcome = 'disrupted';
+          disruptedName = this.state.pendingSkill.skill.name;
           this.state.pendingSkill = null;
           this.state.rollsLeft = 0;
           this.state.phase = PHASES.SKILL_SELECT;
-          this._pushLog(`Умение «${disruptedName}» сорвано картой! Атакующий выбирает заново.`, 'fate');
-          this._emit('SKILL_DISRUPTED', { attacker, defender: actor, disruptedName });
+          this._pushLog(`Умение «${disruptedName}» сорвано картой! Атакующий выбирает из оставшихся.`, 'fate');
         }
+      }
+    }
+
+    this._emit('CARD_PLAYED', {
+      actor,
+      cardId: card.id,
+      cardName: card.name,
+      cost: card.cost,
+      dieIndex: payload.dieIndex,
+      oldVal,
+      newVal,
+      oldFaceLabel,
+      newFaceLabel,
+      diceSnapshot: this.state.dice.slice(),
+      offenseHeroId: offenseHero?.id || null,
+      detail,
+      inReaction,
+      outcome,
+      disruptedName,
+      survivedName,
+    });
+
+    if (inReaction) {
+      if (outcome === 'disrupted') {
+        this._emit('SKILL_DISRUPTED', {
+          attacker: this.state.activePlayer,
+          defender: actor,
+          disruptedName,
+        });
       } else {
-        // Non-dice defensive card (Aegis) -> proceed to defense/resolve
         this._proceedAfterReaction();
       }
     }

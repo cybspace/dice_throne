@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.4';
+const APP_VERSION = 'v0.5.5';
 
 class DiceThroneApp {
   constructor() {
@@ -61,6 +61,11 @@ class DiceThroneApp {
     this.spellBannerTimer = null;
     this.lastCombatAt = 0;
     this._lastDefenseSummary = '';
+    this.cardShowcase = null;
+    this.defenseShowcase = null;
+    this._pendingDefenseShowcase = null;
+    this.showcaseTimer = null;
+    this.showcaseUntil = 0;
     this.pendingSwUpdate = false;
     this.reloadingSw = false;
     this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
@@ -131,6 +136,7 @@ class DiceThroneApp {
       onClearUnreadChat: () => {
         this.unreadChat = 0;
       },
+      onDismissShowcase: () => this._dismissShowcases(),
       onOpenSettings: () => this.openSettingsModal(),
     });
 
@@ -346,6 +352,7 @@ class DiceThroneApp {
   goHome() {
     clearTimeout(this.aiTimer);
     this._stopClock();
+    this._clearShowcases();
     this.briefingActive = false;
     this.tutorial.close(false);
     this.session?.leaveRoom();
@@ -628,8 +635,95 @@ class DiceThroneApp {
   _attachEngine(engine) {
     if (this.unsubEngine) this.unsubEngine();
     this.engine = engine;
+    this._clearShowcases();
     this.renderer.resetTurnSelection();
     this.unsubEngine = engine.subscribe((evt) => this._onEngineEvent(evt));
+  }
+
+  _clearShowcases() {
+    clearTimeout(this.showcaseTimer);
+    this.showcaseTimer = null;
+    this.cardShowcase = null;
+    this.defenseShowcase = null;
+    this._pendingDefenseShowcase = null;
+    this.showcaseUntil = 0;
+  }
+
+  _dismissShowcases() {
+    if (!this.cardShowcase && !this.defenseShowcase) return;
+    if (this.cardShowcase && this._pendingDefenseShowcase) {
+      // Advance immediately from card showcase to defense showcase
+      clearTimeout(this.showcaseTimer);
+      this.cardShowcase = null;
+      this._activateDefenseShowcase(this._pendingDefenseShowcase);
+      this._pendingDefenseShowcase = null;
+      this.renderArena();
+      return;
+    }
+    this._clearShowcases();
+    this.renderArena();
+    this._scheduleAiIfNeeded();
+  }
+
+  _activateCardShowcase(data, durationMs) {
+    clearTimeout(this.showcaseTimer);
+    this.defenseShowcase = null;
+    this.cardShowcase = data;
+    this.showcaseUntil = Date.now() + durationMs;
+    this.showcaseTimer = setTimeout(() => {
+      this.cardShowcase = null;
+      if (this._pendingDefenseShowcase) {
+        const nextDef = this._pendingDefenseShowcase;
+        this._pendingDefenseShowcase = null;
+        this._activateDefenseShowcase(nextDef);
+      } else {
+        this.showcaseUntil = 0;
+      }
+      this.renderArena();
+      this._scheduleAiIfNeeded();
+    }, durationMs);
+  }
+
+  _activateDefenseShowcase(data, durationMs = 2800) {
+    clearTimeout(this.showcaseTimer);
+    this.defenseShowcase = data;
+    this.showcaseUntil = Date.now() + durationMs;
+    const indices = data.dice.map((_, i) => i);
+    this.renderer.markDiceRolled(indices);
+    this.showcaseTimer = setTimeout(() => {
+      this.defenseShowcase = null;
+      this.showcaseUntil = 0;
+      this.renderArena();
+      this._scheduleAiIfNeeded();
+    }, durationMs);
+  }
+
+  _formatCombatBreakdown(combat) {
+    if (!combat) return '';
+    if (combat.skillId === 'breather') {
+      return `Передышка: +${combat.cpGained} CP${combat.attackerHeal ? `, +${combat.attackerHeal} HP` : ''}`;
+    }
+    const parts = [];
+    if (combat.rawDamage > 0) {
+      let math = `Атака ${combat.rawDamage}`;
+      if (combat.unblockable) {
+        math += ' (неблок.)';
+      } else if (combat.blocked > 0) {
+        math += ` − ${combat.blocked} блок`;
+      } else {
+        math += ' − 0 блок';
+      }
+      if (combat.armorMitigated > 0) {
+        math += ` − ${combat.armorMitigated} Броня`;
+      }
+      math += ` = ${combat.finalDamage} ур.`;
+      parts.push(math);
+    }
+    if (combat.counterDamage > 0) parts.push(`Ответка -${combat.counterDamage}`);
+    if (combat.defenderHeal > 0) parts.push(`Защ. +${combat.defenderHeal} HP`);
+    if (combat.attackerHeal > 0) parts.push(`Хил +${combat.attackerHeal} HP`);
+    if (combat.cpGained > 0) parts.push(`+${combat.cpGained} CP`);
+    return parts.join(' · ') || 'Эффект применён';
   }
 
   _currentPerspective(state) {
@@ -669,6 +763,7 @@ class DiceThroneApp {
       this.fx.floatText(targetX, 0.15, label, color, false);
       this.sfx.playHit(false);
     } else if (type === 'DICE_ROLLED') {
+      if (this.cardShowcase || this.defenseShowcase) this._clearShowcases();
       this.renderer.markDiceRolled(payload.rolledIndices);
       this.sfx.playDiceRoll(payload.rolledIndices.length);
       this.tg.haptic('medium');
@@ -677,11 +772,40 @@ class DiceThroneApp {
       this.tg.haptic('medium');
       this.fx.burst(0.5, 0.36, '#c084fc', 24);
       this.fx.floatText(0.5, 0.34, payload.cardName.toUpperCase(), '#f3e8ff', false);
-      if (payload.cardId === 'aegis_ward') {
+
+      if (payload.dieIndex !== undefined && payload.oldVal != null && payload.newVal != null) {
+        this.renderer.markDiceRolled([payload.dieIndex]);
+        if (payload.cardId === 'reroll_one') this.sfx.playDiceRoll(1);
+        const offHero = getHeroById(payload.offenseHeroId);
+        let statusSuffix = '';
+        let tone = 'card';
+        if (payload.outcome === 'disrupted') {
+          statusSuffix = ` · «${payload.disruptedName}» сорвано!`;
+          tone = 'disrupted';
+        } else if (payload.outcome === 'survived') {
+          statusSuffix = ` · «${payload.survivedName}» устояло!`;
+          tone = 'survived';
+        }
+        const text = `Куб #${payload.dieIndex + 1}: ${payload.oldVal} (${payload.oldFaceLabel}) → ${payload.newVal} (${payload.newFaceLabel})${statusSuffix}`;
+        this._activateCardShowcase(
+          {
+            hero: offHero,
+            dice: payload.diceSnapshot,
+            dieIndex: payload.dieIndex,
+            oldVal: payload.oldVal,
+            newVal: payload.newVal,
+            cardName: payload.cardName,
+            text,
+            tone,
+          },
+          payload.inReaction ? 2100 : 1700
+        );
+      } else if (payload.cardId === 'aegis_ward') {
         this.fx.playSpellAnimation('defense_block', { fromY: 0.16, toY: 0.16 });
+        this.showToast(`«${payload.cardName}»: получена Броня (-50% урона)`);
       }
     } else if (type === 'SKILL_DISRUPTED') {
-      this.showToast(`Умение «${payload.disruptedName}» сорвано картой!`);
+      this.showToast(`Умение «${payload.disruptedName}» сорвано! Кубы врага зафиксированы.`);
       this._restartPhaseTimer();
     } else if (type === 'REACTION_OPENED') {
       this.tg.haptic('warning');
@@ -694,7 +818,13 @@ class DiceThroneApp {
         this.sfx.playBlock();
         this.fx.playSpellAnimation('defense_block', { fromY: 0.25, toY: 0.25 });
       }
-      this._lastDefenseSummary = `Защита [${payload.dice.join(', ')}]: блок ${payload.outcome.block}${payload.outcome.counter ? `, ответка ${payload.outcome.counter}` : ''}${payload.outcome.cp ? `, +${payload.outcome.cp} CP` : ''}`;
+      const defHero = getHeroById(state.players[payload.defender].heroId);
+      this._pendingDefenseShowcase = {
+        hero: defHero,
+        dice: payload.dice.slice(),
+        outcome: payload.outcome,
+        summaryText: `Защита: блок ${payload.outcome.block}${payload.outcome.counter ? ` · ответка ${payload.outcome.counter}` : ''}${payload.outcome.heal ? ` · +${payload.outcome.heal} HP` : ''}`,
+      };
     } else if (type === 'COMBAT_RESOLVED') {
       const defIsLeft = payload.defender === persp;
       const defX = defIsLeft ? 0.25 : 0.75;
@@ -708,20 +838,19 @@ class DiceThroneApp {
         ultimate: payload.ultimate,
       });
 
-      const subParts = [];
-      if (payload.finalDamage > 0) subParts.push(`Урон: -${payload.finalDamage} HP`);
-      else if (payload.blocked > 0 || payload.armorMitigated > 0) subParts.push('Заблокировано!');
-      if (payload.counterDamage > 0) subParts.push(`Ответка: -${payload.counterDamage} HP`);
-      if (payload.attackerHeal > 0) subParts.push(`Лечение: +${payload.attackerHeal} HP`);
-      if (payload.cpGained > 0) subParts.push(`+${payload.cpGained} CP`);
-      if (this._lastDefenseSummary) {
-        subParts.push(this._lastDefenseSummary);
-        this._lastDefenseSummary = '';
+      const breakdown = this._formatCombatBreakdown(payload);
+      if (this._pendingDefenseShowcase) {
+        this._pendingDefenseShowcase.summaryText = breakdown;
+        if (!this.cardShowcase) {
+          const defData = this._pendingDefenseShowcase;
+          this._pendingDefenseShowcase = null;
+          this._activateDefenseShowcase(defData, 2800);
+        }
       }
 
       this.showSpellBanner({
         title: payload.skillName,
-        sub: subParts.join(' · ') || 'Эффект применён',
+        sub: breakdown,
         crestIcon: atkHero ? atkHero.crestIcon : 'ui-crown',
         theme: atkHero ? atkHero.theme : 'berserker',
         ultimate: payload.ultimate,
@@ -783,6 +912,9 @@ class DiceThroneApp {
 
   handlePrimaryAction({ held }) {
     if (!this.engine || this.isSpectator) return;
+    if (this.cardShowcase || this.defenseShowcase) {
+      this._clearShowcases();
+    }
     const state = this.engine.getState();
 
     if (state.phase === PHASES.MATCH_END) {
@@ -849,7 +981,9 @@ class DiceThroneApp {
     if (st.phase === PHASES.MATCH_END) return;
     if (getExpectedActor(st) !== 1) return;
 
-    const delayMs = Date.now() - this.lastCombatAt < 900 ? 1250 : 650;
+    const baseDelay = Date.now() - this.lastCombatAt < 900 ? 1250 : 650;
+    const showcaseWait = this.showcaseUntil > Date.now() ? this.showcaseUntil - Date.now() + 260 : 0;
+    const delayMs = Math.max(baseDelay, showcaseWait);
     this.aiTimer = setTimeout(() => {
       if (!this.engine || this.mode !== 'ai') return;
       const cur = this.engine.getState();
@@ -986,6 +1120,8 @@ class DiceThroneApp {
       chatMessages: this.chatMessages,
       unreadChat: this.unreadChat,
       reconnectInfo: this.reconnectInfo,
+      cardShowcase: this.cardShowcase,
+      defenseShowcase: this.defenseShowcase,
     });
   }
 

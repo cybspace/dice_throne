@@ -58,6 +58,7 @@ export class SceneRenderer {
       reactionTimerText: document.getElementById('reaction-timer-text'),
       reactionFill: document.getElementById('reaction-fill'),
       diceRow: document.getElementById('dice-row'),
+      stageSubInfo: document.getElementById('stage-sub-info'),
       cardPickerBar: document.getElementById('card-picker-bar'),
       cardPickerLabel: document.getElementById('card-picker-label'),
       btnCardMinus: document.getElementById('btn-card-minus'),
@@ -186,6 +187,8 @@ export class SceneRenderer {
       timerSample,
       unreadChat,
       reconnectInfo,
+      cardShowcase,
+      defenseShowcase,
     } = ctx;
 
     const selfIdx = perspective;
@@ -241,6 +244,8 @@ export class SceneRenderer {
       activeHero,
       defenderHero,
       timerSample,
+      cardShowcase,
+      defenseShowcase,
     });
 
     // 3. Full-Width 6 Parchment Skill Strips
@@ -271,7 +276,8 @@ export class SceneRenderer {
     const hasFiveDice = state.dice.length === 5;
     const isSelfOffense =
       (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
-      state.activePlayer === selfIdx;
+      state.activePlayer === selfIdx &&
+      !state.reactionUsedThisTurn;
     const isSelfReaction =
       state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx;
     const canPlayAnyCard =
@@ -354,6 +360,7 @@ export class SceneRenderer {
             <div class="die3d-cube">${facesMarkup}</div>
           </div>
           <span class="die3d-chain" aria-hidden="true">${svgIcon('ui-chain-lock')}</span>
+          <span class="die3d-badge" aria-hidden="true"></span>
         </button>
       `);
     }
@@ -362,6 +369,10 @@ export class SceneRenderer {
     this.els.diceRow.querySelectorAll('.die3d-btn').forEach((btn) => {
       const idx = Number(btn.dataset.dieIdx);
       btn.addEventListener('click', () => {
+        if (this._showcaseActiveNow) {
+          this.cb.onDismissShowcase?.();
+          return;
+        }
         if (this._canPickCardDieNow) {
           this.activeCardDieIndex = idx;
           this.cb.onRequestRender();
@@ -373,18 +384,45 @@ export class SceneRenderer {
     });
   }
 
-  _renderDiceStage(state, { selfIdx, names, canAct, isSpectator, activeHero, defenderHero, timerSample }) {
+  _describeDefenseDie(hero, val) {
+    const face = hero.faces[val - 1];
+    if (!face) return { text: '—', cls: 'badge-miss' };
+    const rule = hero.defenseRules?.[face.symbol] || {};
+    const parts = [];
+    if (rule.block) parts.push(`${rule.block} бл.`);
+    if (rule.counter) parts.push(`${rule.counter} отв.`);
+    if (rule.heal) parts.push(`+${rule.heal} HP`);
+    if (rule.cp) parts.push(`+${rule.cp} CP`);
+    if (!parts.length) return { text: '—', cls: 'badge-miss' };
+    const cls = rule.block ? 'badge-block' : rule.counter ? 'badge-counter' : 'badge-block';
+    return { text: parts.join(' '), cls };
+  }
+
+  _renderDiceStage(
+    state,
+    { selfIdx, names, canAct, isSpectator, activeHero, defenderHero, timerSample, cardShowcase, defenseShowcase }
+  ) {
     const rollNum = 3 - state.rollsLeft;
     const isMyTurn = state.activePlayer === selfIdx && !isSpectator;
     const ownerPrefix = isMyTurn ? 'ВАШ ХОД' : `ХОД: ${names[state.activePlayer].toUpperCase()}`;
 
-    if (this.activeCardId) {
+    const showCard = Boolean(cardShowcase);
+    const showDefenseResult = !showCard && Boolean(defenseShowcase);
+    this._showcaseActiveNow = showCard || showDefenseResult;
+
+    if (showCard) {
+      this.els.stageTitle.textContent = `КАРТА CP • ${cardShowcase.cardName.toUpperCase()}`;
+    } else if (showDefenseResult) {
+      this.els.stageTitle.textContent = `ЗАЩИТА: ${defenseShowcase.hero.name.toUpperCase()} • РЕЗУЛЬТАТ`;
+    } else if (this.activeCardId) {
       const card = getCardById(this.activeCardId);
       this.els.stageTitle.textContent = `КАРТА «${card ? card.name.toUpperCase() : ''}» • ВЫБЕРИТЕ КУБ`;
     } else if (state.phase === PHASES.OFFENSE_ROLL) {
       this.els.stageTitle.textContent = `${ownerPrefix} • БРОСОК (${rollNum}/3)`;
     } else if (state.phase === PHASES.SKILL_SELECT) {
-      this.els.stageTitle.textContent = `${ownerPrefix} • ВЫБОР УМЕНИЯ`;
+      this.els.stageTitle.textContent = state.reactionUsedThisTurn
+        ? `${ownerPrefix} • КУБЫ ЗАФИКСИРОВАНЫ`
+        : `${ownerPrefix} • ВЫБОР УМЕНИЯ`;
     } else if (state.phase === PHASES.REACTION_WINDOW) {
       this.els.stageTitle.textContent = 'ОКНО РЕАКЦИИ • КАРТЫ CP';
     } else if (state.phase === PHASES.DEFENSE_ROLL) {
@@ -393,8 +431,8 @@ export class SceneRenderer {
       this.els.stageTitle.textContent = 'ДУЭЛЬ ЗАВЕРШЕНА';
     }
 
-    // Reaction bar
-    const inReaction = state.phase === PHASES.REACTION_WINDOW;
+    // Reaction bar (hide during showcase so result text is unobstructed)
+    const inReaction = state.phase === PHASES.REACTION_WINDOW && !showCard && !showDefenseResult;
     this.els.reactionBar.classList.toggle('visible', inReaction);
     if (inReaction) {
       const defenderIsSelf = 1 - state.activePlayer === selfIdx;
@@ -409,13 +447,28 @@ export class SceneRenderer {
       this.els.reactionFill.style.width = `${pct}%`;
     }
 
-    // 3D Dice update
-    const isDefense = state.phase === PHASES.DEFENSE_ROLL;
-    const displayHero = isDefense ? defenderHero : activeHero;
-    const dieCount = isDefense ? defenderHero.defenseDice : 5;
+    // 3D Dice update (supports normal offense, defense roll, card showcase, and defense result showcase)
+    const isDefensePhase = state.phase === PHASES.DEFENSE_ROLL;
+    let displayHero = isDefensePhase ? defenderHero : activeHero;
+    let dieCount = isDefensePhase ? defenderHero.defenseDice : 5;
+    let displayDice = state.dice;
+    let hasRolled = !isDefensePhase && state.dice.length === 5;
+
+    if (showCard) {
+      displayHero = cardShowcase.hero || activeHero;
+      dieCount = 5;
+      displayDice = cardShowcase.dice;
+      hasRolled = true;
+    } else if (showDefenseResult) {
+      displayHero = defenseShowcase.hero;
+      dieCount = defenseShowcase.dice.length;
+      displayDice = defenseShowcase.dice;
+      hasRolled = true;
+    }
 
     this._canToggleHoldNow =
-      !isDefense &&
+      !this._showcaseActiveNow &&
+      !isDefensePhase &&
       canAct &&
       state.activePlayer === selfIdx &&
       state.phase === PHASES.OFFENSE_ROLL &&
@@ -424,11 +477,19 @@ export class SceneRenderer {
       !this.activeCardId;
 
     this._canPickCardDieNow =
-      !isDefense && Boolean(this.activeCardId) && canAct && state.dice.length === 5;
+      !this._showcaseActiveNow &&
+      !isDefensePhase &&
+      Boolean(this.activeCardId) &&
+      canAct &&
+      state.dice.length === 5;
 
     this._ensureDice3dNodes(displayHero, dieCount);
+    this.els.diceRow.classList.toggle('defense-row', dieCount <= 4);
+    this.els.diceRow.classList.toggle(
+      'has-sub-info',
+      Boolean(showCard || showDefenseResult || (isDefensePhase && state.pendingSkill))
+    );
 
-    const hasRolled = !isDefense && state.dice.length === 5;
     const heldArr =
       state.activePlayer === selfIdx && canAct
         ? this.localHeld
@@ -436,14 +497,37 @@ export class SceneRenderer {
 
     const btns = this.els.diceRow.querySelectorAll('.die3d-btn');
     btns.forEach((btn, idx) => {
-      const val = hasRolled ? state.dice[idx] : ((idx % 6) + 1);
-      const isHeld = hasRolled && Boolean(heldArr[idx]) && state.phase === PHASES.OFFENSE_ROLL;
+      const val = hasRolled ? displayDice[idx] : ((idx % 6) + 1);
+      const isHeld =
+        !this._showcaseActiveNow &&
+        hasRolled &&
+        Boolean(heldArr[idx]) &&
+        state.phase === PHASES.OFFENSE_ROLL;
       const isCardTarget = this._canPickCardDieNow && this.activeCardDieIndex === idx;
+      const isCardAffected = showCard && cardShowcase.dieIndex === idx;
 
-      btn.disabled = !this._canToggleHoldNow && !this._canPickCardDieNow;
+      btn.disabled = !this._canToggleHoldNow && !this._canPickCardDieNow && !this._showcaseActiveNow;
       btn.classList.toggle('empty', !hasRolled);
       btn.classList.toggle('held', isHeld);
       btn.classList.toggle('card-target', isCardTarget);
+      btn.classList.toggle('card-affected', isCardAffected);
+      btn.classList.toggle('defense-die', showDefenseResult || (isDefensePhase && !showCard));
+
+      // Per-die badge below the cube (defense effect or card value delta)
+      const badgeEl = btn.querySelector('.die3d-badge');
+      if (badgeEl) {
+        if (isCardAffected && cardShowcase.oldVal != null && cardShowcase.newVal != null) {
+          badgeEl.className = 'die3d-badge visible badge-card';
+          badgeEl.textContent = `${cardShowcase.oldVal} → ${cardShowcase.newVal}`;
+        } else if (showDefenseResult) {
+          const info = this._describeDefenseDie(displayHero, val);
+          badgeEl.className = `die3d-badge visible ${info.cls}`;
+          badgeEl.textContent = info.text;
+        } else {
+          badgeEl.className = 'die3d-badge';
+          badgeEl.textContent = '';
+        }
+      }
 
       // Smooth 3D rotation to target face + accumulated full spins
       const cube = btn.querySelector('.die3d-cube');
@@ -462,6 +546,27 @@ export class SceneRenderer {
       }
     });
     this.pendingBounceIndices = [];
+
+    // Stage sub-info strip (card result, defense breakdown, or incoming attack preview)
+    const subEl = this.els.stageSubInfo;
+    if (subEl) {
+      if (showCard) {
+        subEl.className = `stage-sub-info visible ${cardShowcase.tone || 'card'}`;
+        subEl.textContent = cardShowcase.text;
+      } else if (showDefenseResult) {
+        subEl.className = 'stage-sub-info visible defense';
+        subEl.textContent = defenseShowcase.summaryText;
+      } else if (isDefensePhase && state.pendingSkill) {
+        const atk = state.players[state.activePlayer];
+        const enragedBonus = (atk.statuses?.enraged || 0) * 2;
+        const raw = (state.pendingSkill.effect?.damage || 0) + enragedBonus;
+        subEl.className = 'stage-sub-info visible defense-hint';
+        subEl.textContent = `Атака «${state.pendingSkill.skill.name}» (${raw} ур.) · ${defenderHero.defenseSummary}`;
+      } else {
+        subEl.className = 'stage-sub-info';
+        subEl.textContent = '';
+      }
+    }
 
     // Inline card picker bar
     const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
