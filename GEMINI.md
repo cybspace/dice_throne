@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы над проектом
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.5.3`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.5.4`
 
 ---
 
@@ -24,7 +24,7 @@
 | Онлайн 1v1, кодирование `startapp`, AES-GCM, MQTT over WSS, Reconnect | `web/js/net/` (`room-codec.js`, `crypto-room.js`, `transport-wss.js`, `session-manager.js`) |
 | Разметка, тема и стили Dark Grimoire (`9:16`, 3D-кубы, готическая шапка) | `web/index.html`, `web/css/tokens.css`, `web/css/styles.css` |
 | Отрисовка арены, 3D-кубов и Canvas 2D анимаций скиллов | `web/js/render/scene-renderer.js`, `web/js/render/particles.js` |
-| Инспектор скиллов/статусов/книги, лобби онлайн-дуэли | `web/js/ui/card-inspector.js`, `web/js/ui/duel-lobby.js` |
+| Инспектор скиллов/статусов/книги, лобби онлайн-дуэли, 60с инструктаж | `web/js/ui/card-inspector.js`, `web/js/ui/duel-lobby.js`, `web/js/ui/tutorial.js` |
 | Сборка приложения, TMA Bridge, звук, ассеты, сохранение | `web/js/app.js`, `platform/telegram.js`, `audio/sfx.js`, `assets/asset-store.js`, `storage/save-store.js` |
 | Спрайты, портреты, фон стола, PWA-манифест и Service Worker | `web/assets/icons/sprite.svg`, `web/assets/art/`, `web/assets/manifest.json`, `web/manifest.webmanifest`, `web/sw.js` |
 | Автопроверки, браузерные тесты (10/10) и CI-деплой на Pages | `tests/verify_project.py`, `web/test.html`, `web/tests/engine.test.js`, `.github/workflows/deploy-pages.yml` |

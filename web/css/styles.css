@@ -1634,6 +1634,571 @@ body {
 .stat-box span { font-size: 10px; color: var(--ink-muted); }
 .stat-box strong { font-size: 12.5px; color: var(--gold-bright); }
 
+/* =================== INTERACTIVE 60s BRIEFING / TUTORIAL MODAL =================== */
+.tutorial-backdrop {
+  z-index: 70;
+  padding: 10px;
+}
+
+.tutorial-card {
+  max-width: 416px;
+  max-height: 92dvh;
+  padding: 12px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.tut-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tut-hero-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tut-portrait {
+  width: 44px;
+  height: 48px;
+  border-radius: 4px;
+  object-fit: cover;
+  border: 2px solid #0e0a09;
+  box-shadow: 0 0 0 1.5px var(--gold-main);
+  flex-shrink: 0;
+}
+
+.tut-hero-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tut-player-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tut-hero-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1.1;
+  color: var(--ink-primary);
+}
+
+.tut-hero-sub {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.tut-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tut-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #14100e;
+  border: 1.5px solid var(--gold-main);
+  color: var(--gold-bright);
+  font-size: 12.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.tut-timer-pill.urgent {
+  border-color: #f87171;
+  color: #ff6b6b;
+  animation: pulseDot 0.65s infinite;
+}
+
+.tut-skip-btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.tut-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: #120e0d;
+  border: 1px solid #352a22;
+  overflow: hidden;
+}
+
+.tut-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #c98834 0%, #f2cf83 100%);
+  transition: width 0.25s linear;
+}
+
+.tut-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.tut-tab-btn {
+  appearance: none;
+  border: 1.5px solid #3b3028;
+  border-radius: 5px;
+  background: #181311;
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 6px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tut-tab-btn.active {
+  background: linear-gradient(180deg, #dfd0b2 0%, #b8a17a 100%);
+  border-color: #140f0c;
+  color: #19110c;
+}
+
+.tut-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.tut-section-lead {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #191412;
+  border: 1px solid #41342a;
+  font-size: 11.5px;
+  color: var(--ink-primary);
+  line-height: 1.35;
+}
+
+.tut-steps-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.tut-step-item {
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #1b1614;
+  border: 1px solid #3c3027;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tut-step-item strong {
+  font-size: 11.5px;
+  color: var(--gold-bright);
+}
+
+.tut-step-item span {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+  line-height: 1.3;
+}
+
+.tut-sandbox {
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #251c16 0%, #17120e 100%);
+  border: 1.5px solid #59442e;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tut-sandbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--gold-bright);
+}
+
+.tut-demo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tut-demo-die {
+  position: relative;
+  flex: 1 1 0;
+  height: 52px;
+  border-radius: 7px;
+  background: linear-gradient(145deg, #efe4cd 0%, #c9b692 100%);
+  border: 2px solid #140f0c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 3px 6px rgba(0, 0, 0, 0.65);
+  color: #18120e;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.tut-demo-die.locked {
+  box-shadow: 0 0 0 2px var(--gold-bright), 0 3px 8px rgba(0, 0, 0, 0.8);
+}
+
+.tut-demo-num {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #241911;
+}
+
+.tut-demo-ico {
+  font-size: 24px;
+  display: inline-flex;
+}
+
+.tut-demo-chain {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 46px;
+  pointer-events: none;
+}
+
+.tut-demo-result {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  text-align: center;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: #14100e;
+  border: 1px solid #352b23;
+}
+
+.tut-demo-result.ready {
+  color: #86efac;
+  border-color: #22c55e;
+  background: rgba(20, 83, 45, 0.45);
+}
+
+.tut-faces-bar {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.tut-face-chip {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #dfd0b2 0%, #bfa982 100%);
+  border: 1.5px solid #140f0c;
+  color: #18120e;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.tut-defense-box {
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: #1b1614;
+  border: 1px solid #59442e;
+  font-size: 11px;
+  color: var(--gold-bright);
+}
+
+.tut-hint-line {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.tut-skills-list,
+.tut-cards-list,
+.tut-controls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tut-skill-card {
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #d7c7a9 0%, #bca782 100%);
+  border: 1.5px solid #140f0c;
+  color: #18120e;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tut-skill-card.ultimate {
+  box-shadow: inset 0 0 0 1.5px #a85524;
+}
+
+.tut-skill-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+}
+
+.tut-skill-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  background: #2b211a;
+  border: 1.5px solid #120d0a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.tut-skill-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tut-skill-main strong {
+  font-size: 12px;
+  font-weight: 900;
+  color: #16100c;
+}
+
+.tut-skill-main span {
+  font-size: 10.5px;
+  color: #3a2d21;
+  font-weight: 700;
+}
+
+.tut-skill-main em {
+  font-style: normal;
+  color: #7c1c18;
+  font-weight: 800;
+}
+
+.tut-skill-caret {
+  font-size: 12px;
+  color: #3a2d21;
+  flex-shrink: 0;
+}
+
+.tut-skill-desc {
+  padding-top: 5px;
+  border-top: 1px solid rgba(24, 18, 14, 0.22);
+  font-size: 11px;
+  color: #1e1610;
+  line-height: 1.35;
+}
+
+.tut-skill-desc p { margin: 4px 0 0; }
+
+.tut-tag-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.tut-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #271e18;
+  color: var(--gold-bright);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.tut-card-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #1b1614;
+  border: 1.5px solid #3f332a;
+  color: var(--ink-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.tut-card-item.selected {
+  border-color: var(--gold-main);
+  background: #241c17;
+}
+
+.tut-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tut-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tut-card-head strong { font-size: 12px; color: var(--ink-primary); }
+
+.tut-card-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tut-cp-pill {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #42301d;
+  border: 1px solid #96723e;
+  color: var(--gold-bright);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.tut-card-sub {
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.tut-card-sub em {
+  font-style: normal;
+  color: var(--gold-bright);
+}
+
+.tut-card-desc {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #3b3027;
+  font-size: 11px;
+  color: var(--ink-primary);
+  line-height: 1.35;
+}
+
+.tut-statuses-box {
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #171311;
+  border: 1px solid #3c3027;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tut-status-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.tut-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: #251e1a;
+  border: 1px solid #493b31;
+  color: var(--ink-primary);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.tut-status-btn.active {
+  border-color: var(--gold-bright);
+  background: #382a1e;
+  color: var(--gold-bright);
+}
+
+.tut-status-desc {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.tut-ctrl-row {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #1b1614;
+  border: 1px solid #3d3128;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.tut-ctrl-key {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: var(--gold-bright);
+}
+
+.tut-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #3a2f27;
+}
+
+.tut-step-counter {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
 @media (max-width: 375px) {
   .vs-header { height: 68px; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr); }
   .vs-banner-bar { left: 46px; right: 46px; top: 9px; bottom: 9px; }

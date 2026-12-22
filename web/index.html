@@ -254,11 +254,17 @@
         <div class="modal-body">
           <p style="margin:0">Тап по кубу заковывает его в цепи. Клик по любой полоске скилла открывает подробности.</p>
         </div>
+        <button id="btn-menu-tutorial" type="button" class="btn btn-bronze">Интерактивная инструкция</button>
         <button id="btn-menu-sound" type="button" class="btn btn-ghost">Звук: Вкл</button>
         <button id="btn-menu-resign" type="button" class="btn btn-crimson">Сдаться</button>
         <button id="btn-menu-home" type="button" class="btn btn-ghost">Выйти в меню</button>
         <button id="btn-menu-close" type="button" class="btn btn-grimoire">Продолжить</button>
       </div>
+    </div>
+
+    <!-- =================== INTERACTIVE BRIEFING / TUTORIAL MODAL (60s) =================== -->
+    <div id="modal-tutorial" class="modal-backdrop tutorial-backdrop" role="dialog" aria-modal="true" aria-label="Интерактивная инструкция">
+      <div id="tutorial-card" class="modal-card tutorial-card"></div>
     </div>
 
     <!-- =================== MATCH END MODAL =================== -->

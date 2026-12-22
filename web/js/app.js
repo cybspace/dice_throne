@@ -21,10 +21,11 @@ import { SceneRenderer } from './render/scene-renderer.js';
 import { SoundEngine } from './audio/sfx.js';
 import { CardInspector } from './ui/card-inspector.js';
 import { DuelLobbyUI, renderHeroCardMarkup } from './ui/duel-lobby.js';
+import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.3';
+const APP_VERSION = 'v0.5.4';
 
 class DiceThroneApp {
   constructor() {
@@ -37,7 +38,9 @@ class DiceThroneApp {
 
     this.fx = new ParticleFX(document.getElementById('fx-canvas'));
     this.inspector = new CardInspector();
+    this.tutorial = new InteractiveTutorial();
     this.turnTimer = new TurnTimer();
+    this.briefingActive = false;
 
     this.mode = null; // 'ai' | 'hotseat' | 'online'
     this.selectedPresetId = this.meta.presetId || 'classic';
@@ -84,6 +87,7 @@ class DiceThroneApp {
       pickHeroCards: document.getElementById('pick-hero-cards'),
       btnClaimWin: document.getElementById('btn-claim-win'),
       modalMenu: document.getElementById('modal-menu'),
+      btnMenuTutorial: document.getElementById('btn-menu-tutorial'),
       btnMenuSound: document.getElementById('btn-menu-sound'),
       btnMenuResign: document.getElementById('btn-menu-resign'),
       btnMenuHome: document.getElementById('btn-menu-home'),
@@ -209,8 +213,13 @@ class DiceThroneApp {
         },
         onMatchLive: () => {
           this.showScreen('arena');
-          this._restartPhaseTimer();
           this.renderArena();
+          const st = this.engine?.getState();
+          if (!this.isSpectator && st && st.seq <= 2) {
+            this._startMatchBriefing();
+          } else {
+            this._restartPhaseTimer();
+          }
         },
         onPreviewHold: (actor, held) => {
           if (actor !== this.localActor) {
@@ -283,6 +292,10 @@ class DiceThroneApp {
       this.els.modalMenu.classList.remove('open');
       this.goHome();
     });
+    this.els.btnMenuTutorial.addEventListener('click', () => {
+      this.els.modalMenu.classList.remove('open');
+      this.openTutorialManual();
+    });
     this.els.btnMenuResign.addEventListener('click', () => {
       this.els.modalMenu.classList.remove('open');
       if (!this.isSpectator && this.engine) {
@@ -321,7 +334,8 @@ class DiceThroneApp {
       el.classList.toggle('active', k === name);
     });
     this.tg.setBackButton(name !== 'home', () => {
-      if (this.inspector.isOpen()) this.inspector.close();
+      if (this.tutorial.isOpen()) this.tutorial.close(true);
+      else if (this.inspector.isOpen()) this.inspector.close();
       else if (this.els.modalMenu.classList.contains('open')) this.els.modalMenu.classList.remove('open');
       else if (name === 'arena') this.openSettingsModal();
       else this.goHome();
@@ -332,6 +346,8 @@ class DiceThroneApp {
   goHome() {
     clearTimeout(this.aiTimer);
     this._stopClock();
+    this.briefingActive = false;
+    this.tutorial.close(false);
     this.session?.leaveRoom();
     if (this.unsubEngine) {
       this.unsubEngine();
@@ -414,9 +430,84 @@ class DiceThroneApp {
     engine.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: p0Hero }));
     engine.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: p1Hero }));
     this.showScreen('arena');
-    this._restartPhaseTimer();
     this.renderArena();
-    this._scheduleAiIfNeeded();
+    this._startMatchBriefing();
+  }
+
+  /**
+   * Give each player 60 seconds at match start to explore rules, hero skills,
+   * and CP cards (with an instant Skip button). In Hotseat, runs for P1 then P2.
+   */
+  _startMatchBriefing() {
+    if (!this.engine) return;
+    const st = this.engine.getState();
+    const queue = [];
+
+    if (this.mode === 'hotseat') {
+      queue.push({
+        actor: 0,
+        heroId: st.players[0].heroId,
+        playerLabel: `${this.playerNames[0] || 'Игрок 1'} · Подготовка (1/2)`,
+        nextCtaLabel: 'К Игроку 2',
+      });
+      queue.push({
+        actor: 1,
+        heroId: st.players[1].heroId,
+        playerLabel: `${this.playerNames[1] || 'Игрок 2'} · Подготовка (2/2)`,
+        nextCtaLabel: 'В бой!',
+      });
+    } else {
+      const actor = this.mode === 'online' ? this.localActor ?? 0 : 0;
+      queue.push({
+        actor,
+        heroId: st.players[actor].heroId,
+        playerLabel: `${this.playerNames[actor] || 'Игрок'} · Подготовка`,
+        nextCtaLabel: 'В бой!',
+      });
+    }
+
+    this.briefingActive = true;
+    this._stopClock();
+    clearTimeout(this.aiTimer);
+
+    const runNext = () => {
+      if (!this.engine || !this.screens.arena.classList.contains('active')) {
+        this.briefingActive = false;
+        return;
+      }
+      const next = queue.shift();
+      if (!next) {
+        this.briefingActive = false;
+        this._restartPhaseTimer();
+        this.renderArena();
+        this._scheduleAiIfNeeded();
+        return;
+      }
+      this.tutorial.open({
+        heroId: next.heroId,
+        playerLabel: next.playerLabel,
+        nextCtaLabel: next.nextCtaLabel,
+        durationSec: 60,
+        onTickSound: () => this.sfx.playTick(),
+        onDone: () => runNext(),
+      });
+    };
+
+    runNext();
+  }
+
+  openTutorialManual() {
+    if (!this.engine) return;
+    const st = this.engine.getState();
+    const persp = this._currentPerspective(st);
+    const heroId = st.players[persp]?.heroId;
+    if (!heroId) return;
+    this.tutorial.open({
+      heroId,
+      playerLabel: `${this.playerNames[persp] || 'Игрок'} · Справка`,
+      nextCtaLabel: 'Вернуться в бой',
+      durationSec: 0,
+    });
   }
 
   // =================== ONLINE 1v1 ===================
@@ -752,6 +843,7 @@ class DiceThroneApp {
 
   _scheduleAiIfNeeded() {
     clearTimeout(this.aiTimer);
+    if (this.briefingActive) return;
     if (this.mode !== 'ai' || !this.engine) return;
     const st = this.engine.getState();
     if (st.phase === PHASES.MATCH_END) return;
@@ -774,6 +866,7 @@ class DiceThroneApp {
 
   _restartPhaseTimer() {
     this._stopClock();
+    if (this.briefingActive) return;
     if (!this.engine) return;
     const state = this.engine.getState();
     if (state.phase === PHASES.MATCH_END || state.phase === PHASES.HERO_PICK) return;
