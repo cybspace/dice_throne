@@ -155,41 +155,45 @@ function findBestCardPlay(state, actor, isReaction) {
   const copy = state.dice.slice();
 
   // Check shift_die (1 CP)
-  for (let i = 0; i < 5; i++) {
-    for (const delta of [-1, 1]) {
-      const nextVal = copy[i] + delta;
-      if (nextVal < 1 || nextVal > 6) continue;
-      copy[i] = nextVal;
+  const hasShift = (player.cardCharges ? player.cardCharges.shift_die || 0 : 0) > 0;
+  if (hasShift) {
+    for (let i = 0; i < 5; i++) {
+      for (const delta of [-1, 1]) {
+        const nextVal = copy[i] + delta;
+        if (nextVal < 1 || nextVal > 6) continue;
+        copy[i] = nextVal;
 
-      if (isReaction) {
-        const atkHero = getHeroById(state.players[targetActor].heroId);
-        const pendingId = state.pendingSkill?.skillId;
-        const curPending = evaluateSkills(atkHero, state.dice).find((e) => e.skill.id === pendingId && e.matched);
-        const nextPending = evaluateSkills(atkHero, copy).find((e) => e.skill.id === pendingId && e.matched);
-        const curThreat = curPending ? contextualSkillScore(state, targetActor, curPending) : baseEval.bestScore;
-        const nextThreat = nextPending
-          ? contextualSkillScore(state, targetActor, nextPending)
-          : pickBestMatched(state, targetActor, copy).bestScore;
-        const gain = curThreat - nextThreat;
-        if (gain > bestGain) {
-          bestGain = gain;
-          best = { cardId: 'shift_die', dieIndex: i, delta, gain };
+        if (isReaction) {
+          const atkHero = getHeroById(state.players[targetActor].heroId);
+          const pendingId = state.pendingSkill?.skillId;
+          const curPending = evaluateSkills(atkHero, state.dice).find((e) => e.skill.id === pendingId && e.matched);
+          const nextPending = evaluateSkills(atkHero, copy).find((e) => e.skill.id === pendingId && e.matched);
+          const curThreat = curPending ? contextualSkillScore(state, targetActor, curPending) : baseEval.bestScore;
+          const nextThreat = nextPending
+            ? contextualSkillScore(state, targetActor, nextPending)
+            : pickBestMatched(state, targetActor, copy).bestScore;
+          const gain = curThreat - nextThreat;
+          if (gain > bestGain) {
+            bestGain = gain;
+            best = { cardId: 'shift_die', dieIndex: i, delta, gain };
+          }
+        } else {
+          const nextBest = pickBestMatched(state, actor, copy).bestScore;
+          const gain = nextBest - baseEval.bestScore;
+          if (gain > bestGain) {
+            bestGain = gain;
+            best = { cardId: 'shift_die', dieIndex: i, delta, gain };
+          }
         }
-      } else {
-        const nextBest = pickBestMatched(state, actor, copy).bestScore;
-        const gain = nextBest - baseEval.bestScore;
-        if (gain > bestGain) {
-          bestGain = gain;
-          best = { cardId: 'shift_die', dieIndex: i, delta, gain };
-        }
+
+        copy[i] = state.dice[i];
       }
-
-      copy[i] = state.dice[i];
     }
   }
 
   // Check set_six (2 CP) in offense
-  if (!isReaction && player.cp >= 2) {
+  const hasSetSix = (player.cardCharges ? player.cardCharges.set_six || 0 : 0) > 0;
+  if (!isReaction && hasSetSix && player.cp >= 2) {
     for (let i = 0; i < 5; i++) {
       if (copy[i] === 6) continue;
       const orig = copy[i];
@@ -205,7 +209,8 @@ function findBestCardPlay(state, actor, isReaction) {
   }
 
   // Check aegis_ward (2 CP) in reaction against heavy non-ignoreArmor attack
-  if (isReaction && player.cp >= 2 && !player.statuses.armor && state.pendingSkill) {
+  const hasAegis = (player.cardCharges ? player.cardCharges.aegis_ward || 0 : 0) > 0;
+  if (isReaction && hasAegis && player.cp >= 2 && !player.statuses.armor && state.pendingSkill) {
     const eff = state.pendingSkill.effect || {};
     if ((eff.damage || 0) >= 8 && !eff.ignoreArmor && bestGain < 5) {
       return { cardId: 'aegis_ward', gain: 5.5 };

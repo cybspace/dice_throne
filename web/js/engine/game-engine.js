@@ -6,7 +6,11 @@
 import { getHeroById } from '../data/heroes.js';
 import { getPresetById } from '../data/presets.js';
 import { getStatusDef } from '../data/statuses.js';
-import { getCardById } from '../data/cards.js';
+import {
+  createInitialCardCharges,
+  getCardById,
+  hasPlayableCard,
+} from '../data/cards.js';
 import { createRng, fnv1a32Hex } from './rng.js';
 import { evaluateDefense, evaluateSkills } from './combo-matcher.js';
 import { ACTION_TYPES, PHASES, validateAction } from './actions.js';
@@ -23,6 +27,7 @@ function createPlayerState(index, maxHp, startCp, maxCp) {
     maxHp,
     cp: startCp,
     maxCp,
+    cardCharges: createInitialCardCharges(),
     statuses: {},
     stats: {
       damageDealt: 0,
@@ -64,6 +69,9 @@ export function computeStateHash(state) {
       heroId: p.heroId,
       hp: p.hp,
       cp: p.cp,
+      cardCharges: Object.keys(p.cardCharges || {})
+        .sort()
+        .map((k) => [k, p.cardCharges[k]]),
       statuses: Object.keys(p.statuses)
         .sort()
         .map((k) => [k, p.statuses[k]]),
@@ -337,6 +345,9 @@ export class GameEngine {
     const inReaction = this.state.phase === PHASES.REACTION_WINDOW;
 
     player.cp -= card.cost;
+    if (player.cardCharges) {
+      player.cardCharges[card.id] = Math.max(0, (player.cardCharges[card.id] || 0) - 1);
+    }
     player.stats.cardsPlayed += 1;
 
     let detail = '';
@@ -440,9 +451,9 @@ export class GameEngine {
       effect: clone(match.effect),
     });
 
-    // Open REACTION_WINDOW only if defender has >= 1 CP and hasn't reacted yet
+    // Open REACTION_WINDOW only if defender has a playable reaction card (charges > 0 & enough CP)
     const defender = this.state.players[1 - actor];
-    if (defender.cp >= 1 && !this.state.reactionUsedThisTurn) {
+    if (!this.state.reactionUsedThisTurn && hasPlayableCard(defender, 'reaction', this.state.dice.length === 5)) {
       this.state.phase = PHASES.REACTION_WINDOW;
       this._emit('REACTION_OPENED', {
         defender: 1 - actor,

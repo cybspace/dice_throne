@@ -189,9 +189,23 @@ export async function runAllTests() {
     assert(disrupt.ok, 'Defender shift_die card succeeds');
     assertEq(eng.getState().phase, PHASES.SKILL_SELECT, 'Disrupted ult returns to SKILL_SELECT');
     assertEq(eng.getState().players[1].cp, 0, 'Defender spent 1 CP');
+    assertEq(eng.getState().players[1].cardCharges.shift_die, 1, 'shift_die charges decremented 2 -> 1');
+
+    // Verify single-use card exhaustion (aegis_ward has 1 charge)
+    const snap2 = eng.exportSnapshot();
+    snap2.state.players[0].cp = 4;
+    snap2.stateHash = computeStateHash(snap2.state);
+    eng.importSnapshot(snap2);
+
+    const aegis1 = eng.applyAction(createAction(5, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
+    assert(aegis1.ok, 'First aegis_ward succeeds');
+    assertEq(eng.getState().players[0].cardCharges.aegis_ward, 0, 'aegis_ward charges exhausted 1 -> 0');
+
+    const aegis2 = eng.applyAction(createAction(6, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
+    assert(!aegis2.ok && aegis2.reason === 'NO_CARD_CHARGES', 'Second aegis_ward rejected with NO_CARD_CHARGES');
 
     const fallback = eng.applyAction(
-      createAction(5, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'sword_strike' })
+      createAction(6, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'sword_strike' })
     );
     assert(fallback.ok, 'Fallback Удар мечом works');
     assertEq(eng.getState().phase, PHASES.DEFENSE_ROLL, 'Proceeds to DEFENSE_ROLL');

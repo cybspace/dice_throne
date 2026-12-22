@@ -142,26 +142,31 @@ export class CardInspector {
     this.titleEl.innerHTML = `${svgIcon('ui-cards')}<span>Тактические карты (${player.cp} CP)</span>`;
 
     const items = TACTICAL_CARDS.map((card) => {
+      const left = player.cardCharges ? player.cardCharges[card.id] || 0 : 0;
+      const spent = left <= 0;
       const timingOk =
         (isOffense && (card.timing === 'offense' || card.timing === 'both')) ||
         (isReaction && (card.timing === 'reaction' || card.timing === 'both'));
       const diceOk = !card.needsDie || state.dice.length === 5;
-      const playable = canAct && timingOk && diceOk && player.cp >= card.cost;
+      const playable = !spent && canAct && timingOk && diceOk && player.cp >= card.cost;
 
       return `
-        <div class="tactic-card-item ${playable ? 'playable' : ''}">
+        <div class="tactic-card-item ${playable ? 'playable' : ''} ${spent ? 'spent' : ''}">
           <div class="skill-row-icon">${svgIcon(card.icon)}</div>
           <div class="tactic-card-info">
-            <strong>${card.name} · <span style="color:var(--gold-bright)">${card.cost} CP</span></strong>
+            <strong class="tactic-card-head">
+              <span>${card.name} · <span style="color:var(--gold-bright)">${card.cost} CP</span></span>
+              <span class="card-charges-pill ${spent ? 'empty' : ''}">${left}/${card.charges}</span>
+            </strong>
             <span>${card.description}</span>
           </div>
-          <button type="button" class="btn btn-sm ${playable ? 'btn-amber' : 'btn-ghost'}" data-play-card="${card.id}" ${playable ? '' : 'disabled'}>Играть</button>
+          <button type="button" class="btn btn-sm ${playable ? 'btn-amber' : 'btn-ghost'}" data-play-card="${card.id}" ${playable ? '' : 'disabled'}>${spent ? 'Пусто' : 'Играть'}</button>
         </div>
       `;
     }).join('');
 
     this.bodyEl.innerHTML = `
-      <p style="margin:0">CP (+1 в начале каждого хода) тратятся на модификаторы кубов и защиту. В Окне реакции можно сбить комбинацию соперника!</p>
+      <p style="margin:0">Карты расходуются за дуэль (счётчик оставшихся зарядов справа). CP (+1 в начале хода) тратятся на розыгрыш в свой ход или в Окне реакции.</p>
       ${items}
     `;
 

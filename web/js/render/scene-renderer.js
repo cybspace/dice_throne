@@ -6,7 +6,7 @@
 
 import { getHeroById } from '../data/heroes.js';
 import { getStatusDef } from '../data/statuses.js';
-import { getCardById } from '../data/cards.js';
+import { getCardById, getTotalCardCharges, hasPlayableCard } from '../data/cards.js';
 import { evaluateSkills } from '../engine/combo-matcher.js';
 import { PHASES, getExpectedActor } from '../engine/actions.js';
 import { svgIcon } from '../assets/asset-store.js';
@@ -268,19 +268,23 @@ export class SceneRenderer {
     this._renderCta(state, { canAct, isSpectator, evals });
 
     // 6. Bottom 3-Icon Iron Dock
+    const hasFiveDice = state.dice.length === 5;
+    const isSelfOffense =
+      (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
+      state.activePlayer === selfIdx;
+    const isSelfReaction =
+      state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx;
     const canPlayAnyCard =
       canAct &&
-      selfP.cp >= 1 &&
-      state.dice.length === 5 &&
-      (((state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
-        state.activePlayer === selfIdx) ||
-        (state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx));
+      ((isSelfOffense && hasPlayableCard(selfP, 'offense', hasFiveDice)) ||
+        (isSelfReaction && hasPlayableCard(selfP, 'reaction', hasFiveDice)));
+    const totalCardsLeft = getTotalCardCharges(selfP.cardCharges);
 
     this.els.btnDockCards.classList.toggle(
       'highlight',
-      Boolean(canPlayAnyCard && state.phase === PHASES.REACTION_WINDOW)
+      Boolean(canPlayAnyCard && isSelfReaction)
     );
-    this.els.btnDockCards.innerHTML = `${svgIcon('ui-cards')}<span>КАРТЫ (${selfP.cp})</span>`;
+    this.els.btnDockCards.innerHTML = `${svgIcon('ui-cards')}<span>КАРТЫ (${totalCardsLeft})</span>`;
   }
 
   _renderPlayerCard(el, { player, hero, name, isActive, side }) {

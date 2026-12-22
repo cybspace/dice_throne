@@ -1604,8 +1604,29 @@ body {
   border: 1.5px solid #3f332a;
 }
 .tactic-card-item.playable { border-color: var(--gold-main); }
+.tactic-card-item.spent { opacity: 0.52; border-color: #2b231e; }
 .tactic-card-info { min-width: 0; flex: 1 1 auto; }
 .tactic-card-info strong { display: block; color: var(--ink-primary); font-size: 12.5px; }
+.tactic-card-head { display: flex !important; align-items: center; justify-content: space-between; gap: 6px; }
+.card-charges-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #2f251c;
+  border: 1px solid var(--gold-main);
+  color: var(--gold-bright);
+  font-size: 10.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.card-charges-pill.empty {
+  background: #1e1816;
+  border-color: #4b3e35;
+  color: var(--ink-muted);
+}
 .tactic-card-info span { display: block; color: var(--ink-secondary); font-size: 11px; margin-top: 2px; }
 
 .stats-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }

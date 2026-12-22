@@ -119,6 +119,8 @@ export function validateAction(state, action) {
     const card = getCardById(payload.cardId);
     if (!card) return { ok: false, reason: 'UNKNOWN_CARD' };
     const player = state.players[actor];
+    const chargesLeft = player.cardCharges ? player.cardCharges[card.id] || 0 : 0;
+    if (chargesLeft <= 0) return { ok: false, reason: 'NO_CARD_CHARGES' };
     if (player.cp < card.cost) return { ok: false, reason: 'NOT_ENOUGH_CP' };
 
     const isOffensePhase =

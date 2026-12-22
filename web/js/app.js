@@ -24,7 +24,7 @@ import { DuelLobbyUI, renderHeroCardMarkup } from './ui/duel-lobby.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.2';
+const APP_VERSION = 'v0.5.3';
 
 class DiceThroneApp {
   constructor() {
