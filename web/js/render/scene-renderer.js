@@ -35,7 +35,7 @@ export class SceneRenderer {
     this.remotePreviewHeld = [false, false, false, false, false];
     this.activeCardId = null;
     this.activeCardDieIndex = null;
-    this.feedTab = 'chat'; // 'chat' (default first: 5 pictograms only) | 'battle' (combat log)
+    this.emoteBarOpen = false;
 
     // Persistent 3D dice state for smooth multi-axis rolling
     this.diceDomHeroId = null;
@@ -66,6 +66,7 @@ export class SceneRenderer {
       btnCardConfirm: document.getElementById('btn-card-confirm'),
       btnCardCancel: document.getElementById('btn-card-cancel'),
       skillRows: document.getElementById('skill-rows'),
+      emoteBar: document.getElementById('emote-bar'),
       btnPrimaryCta: document.getElementById('btn-primary-cta'),
       btnActionCards: document.getElementById('btn-action-cards'),
       btnDockBook: document.getElementById('btn-dock-book'),
@@ -126,6 +127,26 @@ export class SceneRenderer {
     this.localHeld = [false, false, false, false, false];
     this.remotePreviewHeld = [false, false, false, false, false];
     this.cancelCardTargeting();
+  }
+
+  isEmoteBarOpen() {
+    return this.emoteBarOpen;
+  }
+
+  toggleEmoteBar() {
+    this.emoteBarOpen = !this.emoteBarOpen;
+    if (this.emoteBarOpen) {
+      this.cb.onClearUnreadChat?.();
+    }
+    this.els.emoteBar?.classList.toggle('open', this.emoteBarOpen);
+    this.els.btnDockChat?.classList.toggle('active', this.emoteBarOpen);
+  }
+
+  closeEmoteBar() {
+    if (!this.emoteBarOpen) return;
+    this.emoteBarOpen = false;
+    this.els.emoteBar?.classList.remove('open');
+    this.els.btnDockChat?.classList.remove('active');
   }
 
   startCardTargeting(cardId) {
@@ -273,12 +294,46 @@ export class SceneRenderer {
       this.els.btnActionCards.innerHTML = `${svgIcon('ui-cards')}<span>CP (${totalCardsLeft})</span>`;
     }
 
-    // 5. Bottom 3-Icon Iron Dock (КНИГА | ЧАТ | МЕНЮ)
+    // 5. Inline 5-Emote Reaction Bar overlapping the Roll + CP action row
+    this._renderEmoteBar(selfHero, isSpectator);
+
+    // 6. Bottom 3-Icon Iron Dock (КНИГА | ЧАТ | МЕНЮ)
     if (this.els.btnDockChat) {
       const unread = unreadChat || 0;
-      this.els.btnDockChat.classList.toggle('highlight', unread > 0);
-      this.els.btnDockChat.innerHTML = `${svgIcon('ui-chat')}<span>${unread > 0 ? `ЧАТ (${unread})` : 'ЧАТ'}</span>`;
+      this.els.btnDockChat.classList.toggle('active', this.emoteBarOpen);
+      this.els.btnDockChat.classList.toggle('highlight', !this.emoteBarOpen && unread > 0);
+      this.els.btnDockChat.innerHTML = `${svgIcon('ui-chat')}<span>${!this.emoteBarOpen && unread > 0 ? `ЧАТ (${unread})` : 'ЧАТ'}</span>`;
     }
+  }
+
+  _renderEmoteBar(selfHero, isSpectator) {
+    const bar = this.els.emoteBar;
+    if (!bar) return;
+    if (isSpectator || !selfHero || !Array.isArray(selfHero.emotes)) {
+      this.emoteBarOpen = false;
+      bar.classList.remove('open');
+      return;
+    }
+
+    if (bar.dataset.heroId !== selfHero.id) {
+      bar.dataset.heroId = selfHero.id;
+      bar.innerHTML = selfHero.emotes
+        .map(
+          (em) =>
+            `<button type="button" class="emote-bar-btn" data-emote-id="${em.id}" title="${em.label}: ${escapeHtml(em.text)}" aria-label="${em.label}">${svgIcon(em.icon)}</button>`
+        )
+        .join('');
+
+      bar.querySelectorAll('[data-emote-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const found = selfHero.emotes.find((e) => e.id === btn.dataset.emoteId);
+          this.closeEmoteBar();
+          if (found) this.cb.onSendChat?.(found.text);
+        });
+      });
+    }
+
+    bar.classList.toggle('open', this.emoteBarOpen);
   }
 
   _renderPlayerCard(el, { player, hero, name, isActive, side }) {

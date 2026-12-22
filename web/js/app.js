@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.7';
+const APP_VERSION = 'v0.5.8';
 
 class DiceThroneApp {
   constructor() {
@@ -132,15 +132,24 @@ class DiceThroneApp {
       onPrimaryAction: (ctx) => this.handlePrimaryAction(ctx),
       onInspectSkill: (hero, skill) => this.inspector.openSkill(hero, skill),
       onInspectStatus: (statusId) => this.inspector.openStatus(statusId),
-      onOpenBook: () => this.openSkillBook(),
-      onOpenCards: () => this.openCardsDrawer(),
-      onOpenChat: () => this.openChatDrawer(),
+      onOpenBook: () => {
+        this.renderer.closeEmoteBar();
+        this.openSkillBook();
+      },
+      onOpenCards: () => {
+        this.renderer.closeEmoteBar();
+        this.openCardsDrawer();
+      },
+      onOpenChat: () => this.toggleEmoteBar(),
       onSendChat: (text) => this.sendLocalChat(text),
       onClearUnreadChat: () => {
         this.unreadChat = 0;
       },
       onDismissShowcase: () => this._dismissShowcases(),
-      onOpenSettings: () => this.openSettingsModal(),
+      onOpenSettings: () => {
+        this.renderer.closeEmoteBar();
+        this.openSettingsModal();
+      },
     });
 
     this.lobbyUI = new DuelLobbyUI({
@@ -239,7 +248,7 @@ class DiceThroneApp {
         onChatMessage: (msg) => {
           const curSeq = this.engine ? this.engine.getState().seq : 0;
           this.chatMessages.push({ ...msg, afterSeq: curSeq, order: Date.now() });
-          if (!this.inspector.isOpen()) {
+          if (!this.renderer.isEmoteBarOpen()) {
             this.unreadChat += 1;
           }
           this.renderer.showSpeechBubble('right', msg.text);
@@ -369,7 +378,10 @@ class DiceThroneApp {
     });
     this.tg.setBackButton(name !== 'home', () => {
       if (this.tutorial.isOpen()) this.tutorial.close(true);
-      else if (this.inspector.isOpen()) this.inspector.close();
+      else if (this.renderer.isEmoteBarOpen()) {
+        this.renderer.closeEmoteBar();
+        this.renderArena();
+      } else if (this.inspector.isOpen()) this.inspector.close();
       else if (this.els.modalMenu.classList.contains('open')) this.els.modalMenu.classList.remove('open');
       else if (name === 'arena') this.openSettingsModal();
       else this.goHome();
@@ -381,6 +393,7 @@ class DiceThroneApp {
     clearTimeout(this.aiTimer);
     this._stopClock();
     this._clearShowcases();
+    this.renderer.closeEmoteBar();
     this.briefingActive = false;
     this.tutorial.close(false);
     this.session?.leaveRoom();
@@ -634,23 +647,16 @@ class DiceThroneApp {
     this.renderArena();
   }
 
-  openChatDrawer() {
+  toggleEmoteBar() {
     if (!this.engine) return;
-    const state = this.engine.getState();
-    const persp = this._currentPerspective(state);
-    const hero = getHeroById(state.players[persp].heroId);
+    if (this.isSpectator) {
+      this.showToast('В режиме зрителя реакции недоступны');
+      return;
+    }
     this.unreadChat = 0;
+    this.renderer.toggleEmoteBar();
+    this.tg.haptic('light');
     this.renderArena();
-    this.inspector.openChatAndLog({
-      logEntries: state.log,
-      chatMessages: this.chatMessages,
-      hero,
-      isSpectator: this.isSpectator,
-      onSendChat: (text) => {
-        this.sendLocalChat(text);
-        this.showToast(`${hero ? hero.name : 'Вы'}: ${text}`);
-      },
-    });
   }
 
   openSettingsModal() {

@@ -10,8 +10,8 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/tokens.css?v=0.5.7" />
-  <link rel="stylesheet" href="./css/styles.css?v=0.5.7" />
+  <link rel="stylesheet" href="./css/tokens.css?v=0.5.8" />
+  <link rel="stylesheet" href="./css/styles.css?v=0.5.8" />
 </head>
 <body>
   <div id="app-shell">
@@ -70,7 +70,7 @@
       <div class="home-footer">
         <span id="home-stats">Побед: 0 · Поражений: 0</span>
         <span class="home-footer-right">
-          <span id="home-version">v0.5.7</span>
+          <span id="home-version">v0.5.8</span>
           <button id="btn-home-refresh" type="button" class="home-refresh-btn" title="Сбросить кэш и обновить игру">Обновить</button>
         </span>
       </div>
@@ -209,13 +209,16 @@
         <div id="skill-rows" class="skill-rows"></div>
       </div>
 
-      <!-- 4. Primary Action Row: Hexagonal Roll Button (left) + Tactical CP Cards Button (right) -->
-      <div class="cta-stack">
-        <button id="btn-primary-cta" type="button" class="btn btn-grimoire">БРОСИТЬ КУБЫ</button>
-        <button id="btn-action-cards" type="button" class="btn btn-cp-action" title="Тактические карты CP">
-          <svg class="ico" aria-hidden="true"><use href="#ui-cards"></use></svg>
-          <span>CP (6)</span>
-        </button>
+      <!-- 4. Primary Action Row (Roll + CP) with overlapping 5-Emote Reaction Bar -->
+      <div class="action-slot">
+        <div class="cta-stack">
+          <button id="btn-primary-cta" type="button" class="btn btn-grimoire">БРОСИТЬ КУБЫ</button>
+          <button id="btn-action-cards" type="button" class="btn btn-cp-action" title="Тактические карты CP">
+            <svg class="ico" aria-hidden="true"><use href="#ui-cards"></use></svg>
+            <span>CP (6)</span>
+          </button>
+        </div>
+        <div id="emote-bar" class="emote-bar" role="toolbar" aria-label="Реакции персонажа"></div>
       </div>
 
       <!-- 5. Bottom 3-Icon Iron Dock (КНИГА | ЧАТ | МЕНЮ) -->
@@ -224,7 +227,7 @@
           <svg class="ico" aria-hidden="true"><use href="#ui-book"></use></svg>
           <span>КНИГА</span>
         </button>
-        <button id="btn-dock-chat" type="button" class="dock-btn" title="Эмоции и лог боя">
+        <button id="btn-dock-chat" type="button" class="dock-btn" title="Реакции персонажа">
           <svg class="ico" aria-hidden="true"><use href="#ui-chat"></use></svg>
           <span>ЧАТ</span>
         </button>
@@ -279,6 +282,6 @@
     <div id="toast" class="toast" role="status"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=0.5.7"></script>
+  <script type="module" src="./js/app.js?v=0.5.8"></script>
 </body>
 </html>

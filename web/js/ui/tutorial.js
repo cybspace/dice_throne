@@ -399,7 +399,7 @@ export class InteractiveTutorial {
         </div>
         <div class="tut-ctrl-row">
           <span class="tut-ctrl-key">Нижний док</span>
-          <span><strong>КНИГА</strong> — скиллы обоих героев; <strong>ЧАТ</strong> — 5 реакций-эмоций героя и лог боя; <strong>МЕНЮ</strong> — звук, инструкция, обновление и выход.</span>
+          <span><strong>КНИГА</strong> — скиллы обоих героев; <strong>ЧАТ</strong> — быстрая полоска из 5 реакций поверх кнопок броска и CP (скрывается сразу после выбора); <strong>МЕНЮ</strong> — звук, инструкция, обновление и выход.</span>
         </div>
       </div>
     `;
