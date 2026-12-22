@@ -1,0 +1,947 @@
+/**
+ * Main Application Orchestrator for DICE THRONE: ДУЭЛИ.
+ * Coordinates Live 1v1 Online / vs AI / Hotseat, CP Tactical Cards,
+ * Skill Book, Live E2EE Chat, Signature Spell Animations, SFX, TMA Bridge, and PWA SW.
+ */
+
+import { HERO_LIST, getHeroById } from './data/heroes.js';
+import { getPresetById } from './data/presets.js';
+import { getCardById } from './data/cards.js';
+import { AssetStore, svgIcon } from './assets/asset-store.js';
+import { ACTION_TYPES, PHASES, createAction, getExpectedActor } from './engine/actions.js';
+import { evaluateSkills } from './engine/combo-matcher.js';
+import { GameEngine } from './engine/game-engine.js';
+import { decideAiAction } from './engine/ai-bot.js';
+import { TurnTimer } from './engine/clock.js';
+import { createRoomSpec, decodeRoomToken } from './net/room-codec.js';
+import { WssMultiRelayTransport } from './net/transport-wss.js';
+import { SessionManager } from './net/session-manager.js';
+import { ParticleFX } from './render/particles.js';
+import { SceneRenderer } from './render/scene-renderer.js';
+import { SoundEngine } from './audio/sfx.js';
+import { CardInspector } from './ui/card-inspector.js';
+import { DuelLobbyUI, renderHeroCardMarkup } from './ui/duel-lobby.js';
+import { TelegramBridge } from './platform/telegram.js';
+import { SaveStore } from './storage/save-store.js';
+
+const APP_VERSION = 'v0.5.2';
+
+class DiceThroneApp {
+  constructor() {
+    this.assets = new AssetStore();
+    this.saveStore = new SaveStore();
+    this.meta = this.saveStore.loadMeta();
+    this.tg = new TelegramBridge();
+    this.sfx = new SoundEngine();
+    this.sfx.setMuted(this.meta.muted);
+
+    this.fx = new ParticleFX(document.getElementById('fx-canvas'));
+    this.inspector = new CardInspector();
+    this.turnTimer = new TurnTimer();
+
+    this.mode = null; // 'ai' | 'hotseat' | 'online'
+    this.selectedPresetId = this.meta.presetId || 'classic';
+    this.engine = null;
+    this.unsubEngine = null;
+    this.playerNames = ['Вы', 'ИИ'];
+    this.localActor = 0;
+    this.isSpectator = false;
+    this.hotseatPickStep = 0;
+    this.hotseatPicks = [null, null];
+
+    this.chatMessages = [];
+    this.unreadChat = 0;
+    this.aiTimer = null;
+    this.clockInterval = null;
+    this.lastTickSec = -1;
+    this.toastTimer = null;
+    this.spellBannerTimer = null;
+    this.lastCombatAt = 0;
+    this._lastDefenseSummary = '';
+    this.pendingSwUpdate = false;
+    this.reloadingSw = false;
+    this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
+
+    this.screens = {
+      home: document.getElementById('screen-home'),
+      pick: document.getElementById('screen-pick'),
+      lobby: document.getElementById('screen-lobby'),
+      arena: document.getElementById('screen-arena'),
+    };
+
+    this.els = {
+      presetSwitch: document.getElementById('preset-switch'),
+      btnModeOnline: document.getElementById('btn-mode-online'),
+      btnModeAi: document.getElementById('btn-mode-ai'),
+      btnModeHotseat: document.getElementById('btn-mode-hotseat'),
+      inputJoinToken: document.getElementById('input-join-token'),
+      btnJoinToken: document.getElementById('btn-join-token'),
+      homeStats: document.getElementById('home-stats'),
+      homeVersion: document.getElementById('home-version'),
+      btnPickBack: document.getElementById('btn-pick-back'),
+      pickTitle: document.getElementById('pick-title'),
+      pickSubtitle: document.getElementById('pick-subtitle'),
+      pickHeroCards: document.getElementById('pick-hero-cards'),
+      btnClaimWin: document.getElementById('btn-claim-win'),
+      modalMenu: document.getElementById('modal-menu'),
+      btnMenuSound: document.getElementById('btn-menu-sound'),
+      btnMenuResign: document.getElementById('btn-menu-resign'),
+      btnMenuHome: document.getElementById('btn-menu-home'),
+      btnMenuClose: document.getElementById('btn-menu-close'),
+      modalEnd: document.getElementById('modal-end'),
+      endTitle: document.getElementById('end-title'),
+      endSubtitle: document.getElementById('end-subtitle'),
+      endStats: document.getElementById('end-stats'),
+      btnEndRematch: document.getElementById('btn-end-rematch'),
+      btnEndHome: document.getElementById('btn-end-home'),
+      updateBanner: document.getElementById('update-banner'),
+      btnUpdateReload: document.getElementById('btn-update-reload'),
+      toast: document.getElementById('toast'),
+      spellBanner: document.getElementById('spell-banner'),
+      spellBannerTitle: document.getElementById('spell-banner-title'),
+      spellBannerSub: document.getElementById('spell-banner-sub'),
+    };
+
+    this.renderer = new SceneRenderer({
+      onRequestRender: () => this.renderArena(),
+      onToggleHold: (held, locked) => {
+        this.sfx.playHold(locked);
+        this.tg.haptic('light');
+        if (this.mode === 'online' && this.session) {
+          this.session.sendPreviewHold(held);
+        }
+        this.renderArena();
+      },
+      onApplySkill: (skillId) => {
+        this.dispatchPlayerAction(ACTION_TYPES.SELECT_SKILL, { skillId });
+      },
+      onPlayCard: (cardId, dieIndex, delta) => {
+        this.dispatchPlayerAction(ACTION_TYPES.PLAY_CARD, { cardId, dieIndex, delta });
+      },
+      onPrimaryAction: (ctx) => this.handlePrimaryAction(ctx),
+      onInspectSkill: (hero, skill) => this.inspector.openSkill(hero, skill),
+      onInspectStatus: (statusId) => this.inspector.openStatus(statusId),
+      onOpenBook: () => this.openSkillBook(),
+      onOpenCards: () => this.openCardsDrawer(),
+      onSendChat: (text) => this.sendLocalChat(text),
+      onClearUnreadChat: () => {
+        this.unreadChat = 0;
+      },
+      onOpenSettings: () => this.openSettingsModal(),
+    });
+
+    this.lobbyUI = new DuelLobbyUI({
+      onShare: () => this.handleShareRoom(),
+      onCopyToken: () => this.handleCopyToken(),
+      onLeave: () => this.goHome(),
+      onPickHero: (heroId) => {
+        this.sfx.playHold(true);
+        this.tg.haptic('light');
+        this.session?.pickHero(heroId);
+      },
+      onCreateOwnTable: () => this.startOnlineHost(),
+    });
+
+    this.transport = new WssMultiRelayTransport();
+    this.session = null;
+  }
+
+  async init() {
+    await this.assets.init();
+
+    const unlockOnce = () => {
+      this.sfx.unlock();
+      window.removeEventListener('pointerdown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+
+    const tgInfo = await this.tg.init({
+      onDeactivated: () => this.sfx.suspend(),
+      onActivated: () => this.session?.handleResume(),
+    });
+
+    if (tgInfo.user) {
+      this.meta.clientId = tgInfo.user.id;
+      this.meta.displayName = tgInfo.user.name;
+      this.saveStore.saveMeta(this.meta);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.mode === 'online') {
+        this.session?.handleResume();
+      }
+    });
+
+    this._initSessionManager();
+    this._bindHomeEvents();
+    this._registerServiceWorker();
+    this._renderHomeMeta();
+
+    if (tgInfo.startParam) {
+      const spec = decodeRoomToken(tgInfo.startParam);
+      if (spec) {
+        await this.joinOnlineRoom(spec);
+        return;
+      }
+    }
+
+    this.showScreen('home');
+  }
+
+  _initSessionManager() {
+    this.session = new SessionManager({
+      transport: this.transport,
+      saveStore: this.saveStore,
+      localUser: { id: this.meta.clientId, name: this.meta.displayName },
+      callbacks: {
+        onNetStatus: () => {
+          if (this.screens.arena.classList.contains('active')) this.renderArena();
+        },
+        onLobbyUpdate: (info) => this.lobbyUI.render(info),
+        onEngineReady: (engine, meta) => {
+          this.localActor = meta.localActor ?? 0;
+          this.isSpectator = meta.role === 'Spectator';
+          this.playerNames = [
+            meta.playersMeta[0]?.name || 'Игрок 1',
+            meta.playersMeta[1]?.name || 'Игрок 2',
+          ];
+          this._attachEngine(engine);
+        },
+        onMatchLive: () => {
+          this.showScreen('arena');
+          this._restartPhaseTimer();
+          this.renderArena();
+        },
+        onPreviewHold: (actor, held) => {
+          if (actor !== this.localActor) {
+            this.renderer.setRemotePreviewHeld(held);
+            this.renderArena();
+          }
+        },
+        onChatMessage: (msg) => {
+          const curSeq = this.engine ? this.engine.getState().seq : 0;
+          this.chatMessages.push({ ...msg, afterSeq: curSeq, order: Date.now() });
+          if (this.renderer.feedTab !== 'chat') {
+            this.unreadChat += 1;
+          }
+          this.renderer.showSpeechBubble('right', msg.text);
+          this.renderArena();
+        },
+        onPeerReconnectState: (info) => {
+          this.reconnectInfo = info;
+          this.els.btnClaimWin.style.display = info.canClaimWin ? 'inline-flex' : 'none';
+          this.renderArena();
+        },
+        onVersionMismatch: (remoteV, localV) => {
+          this.showToast(`Версия протокола соперника (v${remoteV}) не совпадает с вашей (v${localV}).`);
+        },
+        onError: (msg) => this.showToast(msg),
+      },
+    });
+  }
+
+  _bindHomeEvents() {
+    this.els.homeVersion.textContent = APP_VERSION;
+
+    this.els.presetSwitch.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedPresetId = btn.dataset.presetId;
+        this.meta.presetId = this.selectedPresetId;
+        this.saveStore.saveMeta(this.meta);
+        this._renderHomeMeta();
+      });
+    });
+
+    this.els.btnModeOnline.addEventListener('click', () => this.startOnlineHost());
+    this.els.btnModeAi.addEventListener('click', () => this.startOfflinePick('ai'));
+    this.els.btnModeHotseat.addEventListener('click', () => this.startOfflinePick('hotseat'));
+
+    this.els.btnJoinToken.addEventListener('click', () => {
+      const raw = (this.els.inputJoinToken.value || '').trim();
+      const extracted = raw.includes('startapp=')
+        ? new URLSearchParams(raw.split('?')[1] || '').get('startapp') || raw
+        : raw;
+      const spec = decodeRoomToken(extracted);
+      if (!spec) {
+        this.showToast('Неверный код комнаты');
+        return;
+      }
+      this.joinOnlineRoom(spec);
+    });
+
+    this.els.btnPickBack.addEventListener('click', () => this.goHome());
+    this.els.btnClaimWin.addEventListener('click', () => this.session?.claimDisconnectWin());
+
+    this.els.btnMenuSound.addEventListener('click', () => {
+      this.meta.muted = !this.meta.muted;
+      this.sfx.setMuted(this.meta.muted);
+      this.saveStore.saveMeta(this.meta);
+      this._updateSoundMenuBtn();
+    });
+    this.els.btnMenuClose.addEventListener('click', () => this.els.modalMenu.classList.remove('open'));
+    this.els.btnMenuHome.addEventListener('click', () => {
+      this.els.modalMenu.classList.remove('open');
+      this.goHome();
+    });
+    this.els.btnMenuResign.addEventListener('click', () => {
+      this.els.modalMenu.classList.remove('open');
+      if (!this.isSpectator && this.engine) {
+        this.dispatchPlayerAction(ACTION_TYPES.RESIGN, {});
+      }
+    });
+
+    this.els.btnEndHome.addEventListener('click', () => {
+      this.els.modalEnd.classList.remove('open');
+      this.goHome();
+    });
+    this.els.btnEndRematch.addEventListener('click', () => {
+      this.els.modalEnd.classList.remove('open');
+      if (this.mode === 'ai') this.startOfflinePick('ai');
+      else if (this.mode === 'hotseat') this.startOfflinePick('hotseat');
+      else if (this.mode === 'online') this.startOnlineHost();
+    });
+
+    this.els.btnUpdateReload.addEventListener('click', () => window.location.reload());
+  }
+
+  _updateSoundMenuBtn() {
+    this.els.btnMenuSound.textContent = this.meta.muted ? 'Звук: Выкл' : 'Звук: Вкл';
+  }
+
+  _renderHomeMeta() {
+    this.els.presetSwitch.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.presetId === this.selectedPresetId);
+    });
+    const st = this.meta.stats || { wins: 0, losses: 0 };
+    this.els.homeStats.textContent = `Побед: ${st.wins} · Поражений: ${st.losses}`;
+  }
+
+  showScreen(name) {
+    Object.entries(this.screens).forEach(([k, el]) => {
+      el.classList.toggle('active', k === name);
+    });
+    this.tg.setBackButton(name !== 'home', () => {
+      if (this.inspector.isOpen()) this.inspector.close();
+      else if (this.els.modalMenu.classList.contains('open')) this.els.modalMenu.classList.remove('open');
+      else if (name === 'arena') this.openSettingsModal();
+      else this.goHome();
+    });
+    this.fx.resize();
+  }
+
+  goHome() {
+    clearTimeout(this.aiTimer);
+    this._stopClock();
+    this.session?.leaveRoom();
+    if (this.unsubEngine) {
+      this.unsubEngine();
+      this.unsubEngine = null;
+    }
+    this.engine = null;
+    this.mode = null;
+    this.chatMessages = [];
+    this.unreadChat = 0;
+    this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
+    this.els.modalEnd.classList.remove('open');
+    this.els.modalMenu.classList.remove('open');
+    this._renderHomeMeta();
+    this.showScreen('home');
+
+    if (this.pendingSwUpdate && !this.reloadingSw) {
+      this.reloadingSw = true;
+      window.location.reload();
+    }
+  }
+
+  // =================== OFFLINE (AI / HOTSEAT) ===================
+
+  startOfflinePick(mode) {
+    this.mode = mode;
+    this.isSpectator = false;
+    this.localActor = 0;
+    this.hotseatPickStep = 0;
+    this.hotseatPicks = [null, null];
+    this._renderPickScreen();
+    this.showScreen('pick');
+  }
+
+  _renderPickScreen() {
+    if (this.mode === 'ai') {
+      this.els.pickTitle.textContent = 'Дуэль против AI';
+      this.els.pickSubtitle.textContent = 'Выберите класс — ИИ возьмёт второго чемпиона.';
+    } else {
+      this.els.pickTitle.textContent =
+        this.hotseatPickStep === 0 ? 'Игрок 1: выбор класса' : 'Игрок 2: выбор класса';
+      this.els.pickSubtitle.textContent =
+        this.hotseatPickStep === 0
+          ? 'Первый дуэлянт выбирает чемпиона'
+          : 'Передайте экран второму дуэлянту';
+    }
+
+    this.els.pickHeroCards.innerHTML = HERO_LIST.map((h) => renderHeroCardMarkup(h, false, false)).join('');
+    this.els.pickHeroCards.querySelectorAll('.hero-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const heroId = btn.dataset.heroId;
+        this.sfx.playHold(true);
+        this.tg.haptic('light');
+        if (this.mode === 'ai') {
+          const aiHero = heroId === 'berserker' ? 'paladin' : 'berserker';
+          this._startLocalMatch(heroId, aiHero, [this.meta.displayName || 'Вы', 'ИИ-Страж']);
+        } else {
+          this.hotseatPicks[this.hotseatPickStep] = heroId;
+          if (this.hotseatPickStep === 0) {
+            this.hotseatPickStep = 1;
+            this._renderPickScreen();
+          } else {
+            this._startLocalMatch(this.hotseatPicks[0], this.hotseatPicks[1], ['Игрок1', 'Игрок2']);
+          }
+        }
+      });
+    });
+  }
+
+  _startLocalMatch(p0Hero, p1Hero, names) {
+    this.playerNames = names;
+    this.chatMessages = [];
+    this.unreadChat = 0;
+    const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+    const engine = new GameEngine({
+      matchSeed: seed,
+      presetId: this.selectedPresetId,
+      firstPlayer: 0,
+    });
+    this._attachEngine(engine);
+    engine.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: p0Hero }));
+    engine.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: p1Hero }));
+    this.showScreen('arena');
+    this._restartPhaseTimer();
+    this.renderArena();
+    this._scheduleAiIfNeeded();
+  }
+
+  // =================== ONLINE 1v1 ===================
+
+  async startOnlineHost() {
+    this.mode = 'online';
+    this.chatMessages = [];
+    this.unreadChat = 0;
+    const spec = createRoomSpec(this.selectedPresetId);
+    this.showScreen('lobby');
+    await this.session.hostRoom(spec);
+  }
+
+  async joinOnlineRoom(spec) {
+    this.mode = 'online';
+    this.chatMessages = [];
+    this.unreadChat = 0;
+    this.showScreen('lobby');
+    await this.session.joinRoom(spec);
+  }
+
+  async handleShareRoom() {
+    if (!this.session?.room) return;
+    const preset = getPresetById(this.session.room.presetId);
+    const res = await this.tg.shareChallenge(this.session.room.token, preset.name);
+    if (res.method === 'clipboard') {
+      this.showToast('Ссылка-вызов скопирована в буфер!');
+    }
+  }
+
+  async handleCopyToken() {
+    if (!this.session?.room) return;
+    const url = this.tg.buildInviteUrl(this.session.room.token);
+    try {
+      await navigator.clipboard.writeText(url);
+      this.showToast('Ссылка дуэли скопирована');
+    } catch {
+      this.showToast('Скопируйте код комнаты вручную');
+    }
+  }
+
+  // =================== DRAWERS (BOOK / CARDS / CHAT / SETTINGS) ===================
+
+  openSkillBook() {
+    if (!this.engine) return;
+    const state = this.engine.getState();
+    const persp = this._currentPerspective(state);
+    this.inspector.openSkillBook({
+      state,
+      selfIdx: persp,
+      canAct: this._canLocalAct(state),
+      onApplySkill: (skillId) => this.dispatchPlayerAction(ACTION_TYPES.SELECT_SKILL, { skillId }),
+    });
+  }
+
+  openCardsDrawer() {
+    if (!this.engine) return;
+    const state = this.engine.getState();
+    const persp = this._currentPerspective(state);
+    this.inspector.openCardsDrawer({
+      state,
+      selfIdx: persp,
+      canAct: this._canLocalAct(state),
+      onSelectCard: (cardId) => {
+        const card = getCardById(cardId);
+        if (!card) return;
+        if (!card.needsDie) {
+          this.dispatchPlayerAction(ACTION_TYPES.PLAY_CARD, { cardId });
+        } else {
+          this.renderer.startCardTargeting(cardId);
+          this.renderArena();
+        }
+      },
+    });
+  }
+
+  sendLocalChat(text) {
+    const curSeq = this.engine ? this.engine.getState().seq : 0;
+    this.chatMessages.push({
+      sender: this.meta.displayName || 'Вы',
+      text,
+      afterSeq: curSeq,
+      order: Date.now(),
+    });
+    this.renderer.showSpeechBubble('left', text);
+    if (this.mode === 'online') {
+      this.session?.sendChat(text);
+    }
+    this.renderArena();
+  }
+
+  openChatDrawer() {
+    if (!this.engine) return;
+    const state = this.engine.getState();
+    const persp = this._currentPerspective(state);
+    const hero = getHeroById(state.players[persp].heroId);
+    this.unreadChat = 0;
+    this.renderArena();
+    this.inspector.openChatAndLog({
+      logEntries: state.log,
+      chatMessages: this.chatMessages,
+      hero,
+      isSpectator: this.isSpectator,
+      onSendChat: (text) => {
+        this.sendLocalChat(text);
+        this.showToast(`${hero ? hero.name : 'Вы'}: ${text}`);
+      },
+    });
+  }
+
+  openSettingsModal() {
+    this._updateSoundMenuBtn();
+    this.els.modalMenu.classList.add('open');
+  }
+
+  // =================== ENGINE EVENTS & GAMEPLAY LOOP ===================
+
+  _attachEngine(engine) {
+    if (this.unsubEngine) this.unsubEngine();
+    this.engine = engine;
+    this.renderer.resetTurnSelection();
+    this.unsubEngine = engine.subscribe((evt) => this._onEngineEvent(evt));
+  }
+
+  _currentPerspective(state) {
+    if (this.mode === 'hotseat') {
+      const expected = getExpectedActor(state);
+      return expected !== null ? expected : 0;
+    }
+    return this.localActor ?? 0;
+  }
+
+  _canLocalAct(state) {
+    if (this.isSpectator) return false;
+    const expected = getExpectedActor(state);
+    if (expected === null) return false;
+    return (
+      this.mode === 'hotseat' ||
+      (this.mode === 'ai' && expected === 0) ||
+      (this.mode === 'online' && expected === this.localActor)
+    );
+  }
+
+  _onEngineEvent(evt) {
+    const { type, payload, state } = evt;
+    const persp = this._currentPerspective(state);
+
+    if (type === 'TURN_STARTED') {
+      this.renderer.resetTurnSelection();
+      this._restartPhaseTimer();
+      if (this.mode === 'hotseat') {
+        this.showToast(`Ход: ${this.playerNames[payload.activePlayer]}`);
+      }
+    } else if (type === 'UPKEEP_DOT') {
+      const targetX = payload.actor === persp ? 0.25 : 0.75;
+      const color = payload.status === 'burn' ? '#f97316' : '#e03e4b';
+      const label = payload.status === 'burn' ? `-${payload.damage} ОЖОГ` : `-${payload.damage} КРОВ.`;
+      this.fx.burst(targetX, 0.14, color, 18);
+      this.fx.floatText(targetX, 0.15, label, color, false);
+      this.sfx.playHit(false);
+    } else if (type === 'DICE_ROLLED') {
+      this.renderer.markDiceRolled(payload.rolledIndices);
+      this.sfx.playDiceRoll(payload.rolledIndices.length);
+      this.tg.haptic('medium');
+    } else if (type === 'CARD_PLAYED') {
+      this.sfx.playFate();
+      this.tg.haptic('medium');
+      this.fx.burst(0.5, 0.36, '#c084fc', 24);
+      this.fx.floatText(0.5, 0.34, payload.cardName.toUpperCase(), '#f3e8ff', false);
+      if (payload.cardId === 'aegis_ward') {
+        this.fx.playSpellAnimation('defense_block', { fromY: 0.16, toY: 0.16 });
+      }
+    } else if (type === 'SKILL_DISRUPTED') {
+      this.showToast(`Умение «${payload.disruptedName}» сорвано картой!`);
+      this._restartPhaseTimer();
+    } else if (type === 'REACTION_OPENED') {
+      this.tg.haptic('warning');
+      this._restartPhaseTimer();
+    } else if (type === 'DEFENSE_OPENED') {
+      this._restartPhaseTimer();
+    } else if (type === 'DEFENSE_ROLLED') {
+      this.sfx.playDiceRoll(payload.dice.length);
+      if (payload.outcome.block > 0) {
+        this.sfx.playBlock();
+        this.fx.playSpellAnimation('defense_block', { fromY: 0.25, toY: 0.25 });
+      }
+      this._lastDefenseSummary = `Защита [${payload.dice.join(', ')}]: блок ${payload.outcome.block}${payload.outcome.counter ? `, ответка ${payload.outcome.counter}` : ''}${payload.outcome.cp ? `, +${payload.outcome.cp} CP` : ''}`;
+    } else if (type === 'COMBAT_RESOLVED') {
+      const defIsLeft = payload.defender === persp;
+      const defX = defIsLeft ? 0.25 : 0.75;
+      const atkX = defIsLeft ? 0.75 : 0.25;
+      const atkHero = getHeroById(state.players[payload.attacker].heroId);
+      this.lastCombatAt = Date.now();
+
+      this.fx.playSpellAnimation(payload.skillId, {
+        fromY: 0.44,
+        toY: 0.14,
+        ultimate: payload.ultimate,
+      });
+
+      const subParts = [];
+      if (payload.finalDamage > 0) subParts.push(`Урон: -${payload.finalDamage} HP`);
+      else if (payload.blocked > 0 || payload.armorMitigated > 0) subParts.push('Заблокировано!');
+      if (payload.counterDamage > 0) subParts.push(`Ответка: -${payload.counterDamage} HP`);
+      if (payload.attackerHeal > 0) subParts.push(`Лечение: +${payload.attackerHeal} HP`);
+      if (payload.cpGained > 0) subParts.push(`+${payload.cpGained} CP`);
+      if (this._lastDefenseSummary) {
+        subParts.push(this._lastDefenseSummary);
+        this._lastDefenseSummary = '';
+      }
+
+      this.showSpellBanner({
+        title: payload.skillName,
+        sub: subParts.join(' · ') || 'Эффект применён',
+        crestIcon: atkHero ? atkHero.crestIcon : 'ui-crown',
+        theme: atkHero ? atkHero.theme : 'berserker',
+        ultimate: payload.ultimate,
+      });
+
+      if (payload.finalDamage > 0) {
+        const isBig = payload.ultimate || payload.finalDamage >= 8;
+        this.fx.floatText(defX, 0.16, `-${payload.finalDamage} HP`, payload.ultimate ? '#ff7a84' : '#f4d282', isBig);
+        if (isBig) {
+          this.fx.shake(this.screens.arena);
+          this.sfx.playUltimate();
+          this.tg.haptic('heavy');
+        } else {
+          this.sfx.playHit(false);
+          this.tg.haptic('medium');
+        }
+      } else if (payload.blocked > 0 || payload.armorMitigated > 0) {
+        this.fx.floatText(defX, 0.16, 'БЛОК!', '#7dd3fc', false);
+        this.sfx.playBlock();
+      }
+
+      if (payload.counterDamage > 0) {
+        this.fx.floatText(atkX, 0.16, `-${payload.counterDamage} ОТВ.`, '#fb923c', false);
+      }
+      if (payload.attackerHeal > 0) {
+        this.fx.burst(atkX, 0.14, '#2fd67c', 16);
+        this.fx.floatText(atkX, 0.14, `+${payload.attackerHeal} HP`, '#6ee7b7', false);
+      }
+    } else if (type === 'MATCH_ENDED') {
+      this._stopClock();
+      this._handleMatchEnd(state);
+    }
+
+    this.renderArena();
+    this._scheduleAiIfNeeded();
+  }
+
+  dispatchPlayerAction(type, payload = {}) {
+    if (!this.engine || this.isSpectator) return;
+    const state = this.engine.getState();
+
+    if (this.mode === 'online') {
+      const res = this.session.sendAction(type, payload);
+      if (!res.ok) this.showToast(`Действие недоступно (${res.reason})`);
+      return;
+    }
+
+    const actor =
+      type === ACTION_TYPES.RESIGN
+        ? this._currentPerspective(state)
+        : getExpectedActor(state);
+    if (actor === null) return;
+    if (this.mode === 'ai' && actor !== 0 && type !== ACTION_TYPES.RESIGN) return;
+
+    const action = createAction(state.seq + 1, actor, type, payload);
+    const res = this.engine.applyAction(action);
+    if (!res.ok) this.showToast(`Нельзя выполнить (${res.reason})`);
+  }
+
+  handlePrimaryAction({ held }) {
+    if (!this.engine || this.isSpectator) return;
+    const state = this.engine.getState();
+
+    if (state.phase === PHASES.MATCH_END) {
+      this.els.modalEnd.classList.add('open');
+      return;
+    }
+    if (state.phase === PHASES.REACTION_WINDOW) {
+      this.dispatchPlayerAction(ACTION_TYPES.PASS_REACTION, {});
+      return;
+    }
+    if (state.phase === PHASES.DEFENSE_ROLL) {
+      this.dispatchPlayerAction(ACTION_TYPES.ROLL_DEFENSE, {});
+      return;
+    }
+    if (state.phase === PHASES.OFFENSE_ROLL) {
+      if (state.dice.length < 5) {
+        this.dispatchPlayerAction(ACTION_TYPES.ROLL_DICE, {
+          held: [false, false, false, false, false],
+        });
+        return;
+      }
+      if (held.some((h) => !h)) {
+        this.dispatchPlayerAction(ACTION_TYPES.ROLL_DICE, { held });
+        return;
+      }
+      // All 5 held -> apply strongest matched skill or breather
+      const hero = getHeroById(state.players[state.activePlayer].heroId);
+      const best = evaluateSkills(hero, state.dice)
+        .filter((e) => e.matched)
+        .sort((a, b) => b.score - a.score)[0];
+      this.dispatchPlayerAction(ACTION_TYPES.SELECT_SKILL, {
+        skillId: best ? best.skill.id : 'breather',
+      });
+      return;
+    }
+    if (state.phase === PHASES.SKILL_SELECT) {
+      const hero = getHeroById(state.players[state.activePlayer].heroId);
+      const best = evaluateSkills(hero, state.dice)
+        .filter((e) => e.matched)
+        .sort((a, b) => b.score - a.score)[0];
+      this.dispatchPlayerAction(ACTION_TYPES.SELECT_SKILL, {
+        skillId: best ? best.skill.id : 'breather',
+      });
+    }
+  }
+
+  handleSecondaryAction() {
+    if (!this.engine || this.isSpectator) return;
+    const state = this.engine.getState();
+    if (state.phase === PHASES.OFFENSE_ROLL && state.dice.length === 5) {
+      this.dispatchPlayerAction(ACTION_TYPES.FINISH_ROLLING, {});
+    } else if (state.phase === PHASES.REACTION_WINDOW) {
+      this.openCardsDrawer();
+    } else if (state.phase === PHASES.SKILL_SELECT) {
+      this.openSkillBook();
+    }
+  }
+
+  _scheduleAiIfNeeded() {
+    clearTimeout(this.aiTimer);
+    if (this.mode !== 'ai' || !this.engine) return;
+    const st = this.engine.getState();
+    if (st.phase === PHASES.MATCH_END) return;
+    if (getExpectedActor(st) !== 1) return;
+
+    const delayMs = Date.now() - this.lastCombatAt < 900 ? 1250 : 650;
+    this.aiTimer = setTimeout(() => {
+      if (!this.engine || this.mode !== 'ai') return;
+      const cur = this.engine.getState();
+      if (getExpectedActor(cur) !== 1) return;
+      const action = decideAiAction(cur, 1);
+      if (action) {
+        if (action.type === ACTION_TYPES.ROLL_DICE && action.payload?.held) {
+          this.renderer.setRemotePreviewHeld(action.payload.held);
+        }
+        this.engine.applyAction(action);
+      }
+    }, delayMs);
+  }
+
+  _restartPhaseTimer() {
+    this._stopClock();
+    if (!this.engine) return;
+    const state = this.engine.getState();
+    if (state.phase === PHASES.MATCH_END || state.phase === PHASES.HERO_PICK) return;
+
+    const preset = getPresetById(state.presetId);
+    const shouldRun =
+      this.mode === 'online' || state.phase === PHASES.REACTION_WINDOW;
+    if (!shouldRun) {
+      this.turnTimer.stop();
+      return;
+    }
+
+    const sec =
+      state.phase === PHASES.REACTION_WINDOW
+        ? preset.reactionSeconds
+        : preset.turnSeconds;
+    this.turnTimer.start(sec, Date.now(), this.mode === 'online' ? 1800 : 200);
+    this.lastTickSec = sec;
+
+    this.clockInterval = setInterval(() => {
+      if (!this.engine) return;
+      const cur = this.engine.getState();
+      if (cur.phase === PHASES.MATCH_END) {
+        this._stopClock();
+        return;
+      }
+      const isLocalTurn = this._canLocalAct(cur);
+      const sample = this.turnTimer.sample(Date.now(), !isLocalTurn);
+      if (
+        isLocalTurn &&
+        sample.remainingSec <= 5 &&
+        sample.remainingSec > 0 &&
+        sample.remainingSec !== this.lastTickSec
+      ) {
+        this.lastTickSec = sample.remainingSec;
+        this.sfx.playTick();
+        this.tg.haptic('light');
+      }
+
+      if (sample.expired && !this.turnTimer.firedTimeout) {
+        this.turnTimer.firedTimeout = true;
+        if (isLocalTurn) {
+          this.dispatchPlayerAction(ACTION_TYPES.TIMEOUT_AUTO, {});
+        }
+      }
+      this.renderArena();
+    }, 250);
+  }
+
+  _stopClock() {
+    clearInterval(this.clockInterval);
+    this.clockInterval = null;
+    this.turnTimer.stop();
+  }
+
+  _handleMatchEnd(state) {
+    const persp = this._currentPerspective(state);
+    const myWon = !state.draw && state.winner === persp;
+
+    if (!this.isSpectator && this.mode !== 'hotseat') {
+      if (state.draw) this.meta.stats.draws = (this.meta.stats.draws || 0) + 1;
+      else if (myWon) this.meta.stats.wins = (this.meta.stats.wins || 0) + 1;
+      else this.meta.stats.losses = (this.meta.stats.losses || 0) + 1;
+      this.saveStore.saveMeta(this.meta);
+    }
+
+    this.sfx.playMatchEnd(myWon);
+    this.tg.haptic(myWon ? 'success' : 'error');
+
+    const p0 = state.players[0];
+    const p1 = state.players[1];
+    const h0 = getHeroById(p0.heroId);
+    const h1 = getHeroById(p1.heroId);
+
+    if (state.draw) {
+      this.els.endTitle.textContent = 'Ничья!';
+      this.els.endSubtitle.textContent = 'Оба чемпиона пали в одном обмене ударами.';
+    } else if (this.isSpectator || this.mode === 'hotseat') {
+      this.els.endTitle.textContent = `Победа: ${this.playerNames[state.winner]}`;
+      this.els.endSubtitle.textContent =
+        state.endReason === 'RESIGN' ? 'Соперник сдался.' : 'Решающий удар завершил дуэль.';
+    } else {
+      this.els.endTitle.textContent = myWon ? 'Победа!' : 'Поражение';
+      this.els.endSubtitle.textContent = myWon
+        ? 'Трон кубов принадлежит вам!'
+        : 'Судьба отвернулась — возьмите реванш!';
+    }
+
+    this.els.endStats.innerHTML = `
+      <div class="stat-box"><span>${this.playerNames[0]} (${h0.name})</span><strong>Урон: ${p0.stats.damageDealt} · Блок: ${p0.stats.damageBlocked}</strong></div>
+      <div class="stat-box"><span>${this.playerNames[1]} (${h1.name})</span><strong>Урон: ${p1.stats.damageDealt} · Блок: ${p1.stats.damageBlocked}</strong></div>
+      <div class="stat-box"><span>Карты / Ульты (${h0.name})</span><strong>Карт: ${p0.stats.cardsPlayed} · Ульт: ${p0.stats.ultimates}</strong></div>
+      <div class="stat-box"><span>Карты / Ульты (${h1.name})</span><strong>Карт: ${p1.stats.cardsPlayed} · Ульт: ${p1.stats.ultimates}</strong></div>
+    `;
+
+    setTimeout(() => {
+      if (this.engine && this.engine.getState().phase === PHASES.MATCH_END) {
+        this.els.modalEnd.classList.add('open');
+      }
+    }, 750);
+  }
+
+  renderArena() {
+    if (!this.engine) return;
+    const state = this.engine.getState();
+    const perspective = this._currentPerspective(state);
+
+    this.renderer.render({
+      state,
+      perspective,
+      names: this.playerNames,
+      isSpectator: this.isSpectator,
+      canAct: this._canLocalAct(state),
+      timerSample: this.turnTimer.sample(Date.now(), false),
+      isTelegram: this.tg.isTelegram,
+      mode: this.mode,
+      chatMessages: this.chatMessages,
+      unreadChat: this.unreadChat,
+      reconnectInfo: this.reconnectInfo,
+    });
+  }
+
+  showSpellBanner({ title, sub, crestIcon, theme, ultimate }) {
+    const el = this.els.spellBanner;
+    if (!el) return;
+    el.dataset.theme = theme || 'warrior';
+    el.classList.toggle('ultimate', Boolean(ultimate));
+    this.els.spellBannerTitle.innerHTML = `${svgIcon(crestIcon)}<span>${title}</span>`;
+    this.els.spellBannerSub.textContent = sub || '';
+    el.classList.add('visible');
+    clearTimeout(this.spellBannerTimer);
+    this.spellBannerTimer = setTimeout(() => {
+      el.classList.remove('visible');
+    }, ultimate ? 1550 : 1200);
+  }
+
+  showToast(text) {
+    this.els.toast.textContent = text;
+    this.els.toast.classList.add('visible');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.els.toast.classList.remove('visible');
+    }, 2600);
+  }
+
+  _registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (this.reloadingSw) return;
+      const inLiveDuel =
+        this.mode === 'online' &&
+        this.engine &&
+        this.engine.getState().phase !== PHASES.MATCH_END;
+      if (inLiveDuel) {
+        this.pendingSwUpdate = true;
+        this.els.updateBanner.classList.add('visible');
+      } else {
+        this.reloadingSw = true;
+        window.location.reload();
+      }
+    });
+  }
+}
+
+const app = new DiceThroneApp();
+app.init();

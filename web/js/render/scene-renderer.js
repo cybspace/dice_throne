@@ -1,0 +1,684 @@
+/**
+ * Dark Grimoire & Inked Gothic Renderer with Real 3D Spinning 6-Face Bone Dice.
+ * Keeps persistent 3D cube DOM nodes so rolling spins them smoothly in 3D space
+ * through all 6 inked bone faces and lands upright on the rolled value.
+ */
+
+import { getHeroById } from '../data/heroes.js';
+import { getStatusDef } from '../data/statuses.js';
+import { getCardById } from '../data/cards.js';
+import { evaluateSkills } from '../engine/combo-matcher.js';
+import { PHASES, getExpectedActor } from '../engine/actions.js';
+import { svgIcon } from '../assets/asset-store.js';
+
+// Expressive 3D isometric angles so every bone die shows crisp 3D depth & bevels on the oak table
+const FACE_ANGLES = {
+  1: { x: -18, y: 18 },
+  2: { x: -18, y: -72 },
+  3: { x: -18, y: -162 },
+  4: { x: -18, y: 108 },
+  5: { x: -108, y: 18 },
+  6: { x: 72, y: 18 },
+};
+
+function formatClock(sec) {
+  const s = Math.max(0, sec | 0);
+  const m = Math.floor(s / 60);
+  const rem = String(s % 60).padStart(2, '0');
+  return `${m}:${rem}`;
+}
+
+export class SceneRenderer {
+  constructor(callbacks) {
+    this.cb = callbacks;
+    this.localHeld = [false, false, false, false, false];
+    this.remotePreviewHeld = [false, false, false, false, false];
+    this.activeCardId = null;
+    this.activeCardDieIndex = null;
+    this.feedTab = 'chat'; // 'chat' (default first: 5 pictograms only) | 'battle' (combat log)
+
+    // Persistent 3D dice state for smooth multi-axis rolling
+    this.diceDomHeroId = null;
+    this.diceDomCount = 0;
+    this.spinCycles = [0, 0, 0, 0, 0];
+    this.pendingBounceIndices = [];
+    this.bubbleTimers = { left: null, right: null };
+
+    this.els = {
+      arena: document.getElementById('screen-arena'),
+      cardLeft: document.getElementById('vs-card-left'),
+      cardRight: document.getElementById('vs-card-right'),
+      bubbleLeft: document.getElementById('emote-bubble-left'),
+      bubbleRight: document.getElementById('emote-bubble-right'),
+      roundLabel: document.getElementById('vs-round-label'),
+      timer: document.getElementById('vs-timer'),
+      stageTitle: document.getElementById('stage-title'),
+      reactionBar: document.getElementById('reaction-bar'),
+      reactionText: document.getElementById('reaction-text'),
+      reactionTimerText: document.getElementById('reaction-timer-text'),
+      reactionFill: document.getElementById('reaction-fill'),
+      diceRow: document.getElementById('dice-row'),
+      cardPickerBar: document.getElementById('card-picker-bar'),
+      cardPickerLabel: document.getElementById('card-picker-label'),
+      btnCardMinus: document.getElementById('btn-card-minus'),
+      btnCardPlus: document.getElementById('btn-card-plus'),
+      btnCardConfirm: document.getElementById('btn-card-confirm'),
+      btnCardCancel: document.getElementById('btn-card-cancel'),
+      skillRows: document.getElementById('skill-rows'),
+      tabFeedChat: document.getElementById('tab-feed-chat'),
+      tabFeedBattle: document.getElementById('tab-feed-battle'),
+      arenaEmotes: document.getElementById('arena-emotes'),
+      arenaFeed: document.getElementById('arena-feed'),
+      btnPrimaryCta: document.getElementById('btn-primary-cta'),
+      btnDockBook: document.getElementById('btn-dock-book'),
+      btnDockCards: document.getElementById('btn-dock-cards'),
+      btnDockSettings: document.getElementById('btn-dock-settings'),
+      spectatorPill: document.getElementById('spectator-pill'),
+      reconnectBanner: document.getElementById('reconnect-banner'),
+      reconnectText: document.getElementById('reconnect-text'),
+    };
+
+    this._bindStaticEvents();
+  }
+
+  _bindStaticEvents() {
+    this.els.btnPrimaryCta?.addEventListener('click', () => {
+      this.cb.onPrimaryAction({ held: this.localHeld.slice() });
+    });
+
+    this.els.btnCardCancel?.addEventListener('click', () => {
+      this.cancelCardTargeting();
+      this.cb.onRequestRender();
+    });
+
+    this.els.btnCardMinus?.addEventListener('click', () => {
+      if (this.activeCardId && this.activeCardDieIndex !== null) {
+        const cid = this.activeCardId;
+        const idx = this.activeCardDieIndex;
+        this.cancelCardTargeting();
+        this.cb.onPlayCard(cid, idx, -1);
+      }
+    });
+
+    this.els.btnCardPlus?.addEventListener('click', () => {
+      if (this.activeCardId && this.activeCardDieIndex !== null) {
+        const cid = this.activeCardId;
+        const idx = this.activeCardDieIndex;
+        this.cancelCardTargeting();
+        this.cb.onPlayCard(cid, idx, 1);
+      }
+    });
+
+    this.els.btnCardConfirm?.addEventListener('click', () => {
+      if (this.activeCardId && this.activeCardDieIndex !== null) {
+        const cid = this.activeCardId;
+        const idx = this.activeCardDieIndex;
+        this.cancelCardTargeting();
+        this.cb.onPlayCard(cid, idx, undefined);
+      }
+    });
+
+    this.els.btnDockBook?.addEventListener('click', () => this.cb.onOpenBook());
+    this.els.btnDockCards?.addEventListener('click', () => this.cb.onOpenCards());
+    this.els.btnDockSettings?.addEventListener('click', () => this.cb.onOpenSettings());
+
+    this.els.tabFeedChat?.addEventListener('click', () => {
+      this.feedTab = 'chat';
+      this.cb.onClearUnreadChat?.();
+      this.cb.onRequestRender();
+    });
+    this.els.tabFeedBattle?.addEventListener('click', () => {
+      this.feedTab = 'battle';
+      this.cb.onRequestRender();
+    });
+  }
+
+  resetTurnSelection() {
+    this.localHeld = [false, false, false, false, false];
+    this.remotePreviewHeld = [false, false, false, false, false];
+    this.cancelCardTargeting();
+  }
+
+  startCardTargeting(cardId) {
+    this.activeCardId = cardId;
+    this.activeCardDieIndex = null;
+  }
+
+  cancelCardTargeting() {
+    this.activeCardId = null;
+    this.activeCardDieIndex = null;
+  }
+
+  /** Advance 3D spin counters for rolled dice so CSS transitions smoothly tumble them in 3D! */
+  markDiceRolled(indices) {
+    const list = indices && indices.length ? indices : [0, 1, 2, 3, 4];
+    for (const idx of list) {
+      this.spinCycles[idx] = (this.spinCycles[idx] || 0) + 1;
+    }
+    this.pendingBounceIndices = list.slice();
+  }
+
+  setRemotePreviewHeld(held) {
+    if (Array.isArray(held) && held.length === 5) {
+      this.remotePreviewHeld = held.map(Boolean);
+    }
+  }
+
+  /** Pop up a parchment speech bubble right beneath the left or right hero portrait. */
+  showSpeechBubble(side, text) {
+    const el = side === 'right' ? this.els.bubbleRight : this.els.bubbleLeft;
+    if (!el) return;
+    el.textContent = `«${text}»`;
+    el.classList.add('visible');
+    clearTimeout(this.bubbleTimers[side]);
+    this.bubbleTimers[side] = setTimeout(() => {
+      el.classList.remove('visible');
+    }, 2800);
+  }
+
+  render(ctx) {
+    const {
+      state,
+      perspective,
+      names,
+      isSpectator,
+      canAct,
+      timerSample,
+      unreadChat,
+      reconnectInfo,
+    } = ctx;
+
+    const selfIdx = perspective;
+    const oppIdx = 1 - perspective;
+    const selfP = state.players[selfIdx];
+    const oppP = state.players[oppIdx];
+    const selfHero = getHeroById(selfP.heroId);
+    const oppHero = getHeroById(oppP.heroId);
+    if (!selfHero || !oppHero) return;
+
+    const expectedActor = getExpectedActor(state);
+
+    this.els.spectatorPill.classList.toggle('visible', Boolean(isSpectator));
+    if (reconnectInfo && reconnectInfo.visible) {
+      this.els.reconnectBanner.classList.add('visible');
+      this.els.reconnectText.textContent = reconnectInfo.text;
+    } else {
+      this.els.reconnectBanner.classList.remove('visible');
+    }
+
+    // 1. Top Gothic VS Header
+    this._renderPlayerCard(this.els.cardLeft, {
+      player: selfP,
+      hero: selfHero,
+      name: names[selfIdx],
+      isActive: expectedActor === selfIdx,
+      side: 'left',
+    });
+
+    this._renderPlayerCard(this.els.cardRight, {
+      player: oppP,
+      hero: oppHero,
+      name: names[oppIdx],
+      isActive: expectedActor === oppIdx,
+      side: 'right',
+    });
+
+    this.els.roundLabel.textContent = `РАУНД ${state.roundNumber || 1}`;
+    const timerActive = Boolean(timerSample && timerSample.active);
+    const timerSec = timerActive ? timerSample.remainingSec : 0;
+    this.els.timer.classList.toggle('active', timerActive);
+    this.els.timer.classList.toggle('urgent', Boolean(timerActive && timerSec <= 8));
+    this.els.timer.textContent = timerActive ? formatClock(timerSec) : '';
+
+    // 2. Candlelit Oak Tavern Board + Real 3D Spinning Bone Dice
+    const activeHero = getHeroById(state.players[state.activePlayer].heroId);
+    const defenderHero = getHeroById(state.players[1 - state.activePlayer].heroId);
+    this._renderDiceStage(state, {
+      selfIdx,
+      names,
+      canAct,
+      isSpectator,
+      activeHero,
+      defenderHero,
+      timerSample,
+    });
+
+    // 3. Full-Width 6 Parchment Skill Strips
+    const evals =
+      state.dice.length === 5
+        ? evaluateSkills(activeHero, state.dice)
+        : evaluateSkills(activeHero, []);
+
+    const canApplySkill =
+      canAct &&
+      state.activePlayer === selfIdx &&
+      (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
+      state.dice.length === 5;
+
+    this._renderSkillRows(activeHero, evals, { canApplySkill });
+
+    // 4. Compact Tabbed Emote Pictograms / Battle Log Tray
+    this._renderFeed(state.log, {
+      selfHero,
+      unreadChat,
+      isSpectator,
+    });
+
+    // 5. Crimson-Gold Primary CTA
+    this._renderCta(state, { canAct, isSpectator, evals });
+
+    // 6. Bottom 3-Icon Iron Dock
+    const canPlayAnyCard =
+      canAct &&
+      selfP.cp >= 1 &&
+      state.dice.length === 5 &&
+      (((state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
+        state.activePlayer === selfIdx) ||
+        (state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx));
+
+    this.els.btnDockCards.classList.toggle(
+      'highlight',
+      Boolean(canPlayAnyCard && state.phase === PHASES.REACTION_WINDOW)
+    );
+    this.els.btnDockCards.innerHTML = `${svgIcon('ui-cards')}<span>КАРТЫ (${selfP.cp})</span>`;
+  }
+
+  _renderPlayerCard(el, { player, hero, name, isActive, side }) {
+    el.className = `player-card ${side}${isActive ? ' active-turn' : ''}`;
+    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+
+    const statusHtml = Object.entries(player.statuses)
+      .filter(([, count]) => count > 0)
+      .map(([id, count]) => {
+        const def = getStatusDef(id);
+        if (!def) return '';
+        const label = def.stackable && count > 1 ? `${def.short} ${count}` : def.short;
+        return `<button type="button" class="status-pill ${id}" data-status-id="${id}">${svgIcon(def.icon)}<span>${label}</span></button>`;
+      })
+      .join('');
+
+    el.innerHTML = `
+      <div class="portrait-frame">
+        <img class="portrait-img" src="${hero.portraitUrl}" alt="${hero.name}" />
+        <svg class="portrait-frame-svg" aria-hidden="true"><use href="#ui-portrait-frame"></use></svg>
+      </div>
+      <div class="player-info">
+        <span class="player-name">${escapeHtml(hero.name)}</span>
+        <div class="hp-bar-track">
+          <div class="hp-bar-inner">
+            <div class="hp-bar-fill" style="width:${hpPct}%"></div>
+            <div class="hp-bar-text">${player.hp}/${player.maxHp}</div>
+          </div>
+        </div>
+        <div class="player-bottom-meta">
+          <span class="cp-plaque"><span class="cp-plaque-rim"><span class="cp-plaque-inner">${player.cp} CP</span></span></span>
+          <div class="status-pills">${statusHtml}</div>
+        </div>
+      </div>
+    `;
+
+    el.querySelectorAll('[data-status-id]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onInspectStatus(btn.dataset.statusId));
+    });
+  }
+
+  /** Build or reuse persistent 3D 6-face bone dice DOM nodes so CSS 3D spins animate fluidly! */
+  _ensureDice3dNodes(hero, count) {
+    if (this.diceDomHeroId === hero.id && this.diceDomCount === count) {
+      return;
+    }
+    this.diceDomHeroId = hero.id;
+    this.diceDomCount = count;
+
+    const facesMarkup = hero.faces
+      .map(
+        (f) => `
+        <div class="die3d-face f${f.value}">
+          <span class="die3d-pip">${f.value}</span>
+          <span class="die3d-sym">${svgIcon(f.icon)}</span>
+        </div>
+      `
+      )
+      .join('');
+
+    const html = [];
+    for (let i = 0; i < count; i++) {
+      html.push(`
+        <button type="button" class="die3d-btn" data-die-idx="${i}" aria-label="Куб ${i + 1}">
+          <span class="die3d-shadow" aria-hidden="true"></span>
+          <div class="die3d-mover">
+            <div class="die3d-cube">${facesMarkup}</div>
+          </div>
+          <span class="die3d-chain" aria-hidden="true">${svgIcon('ui-chain-lock')}</span>
+        </button>
+      `);
+    }
+    this.els.diceRow.innerHTML = html.join('');
+
+    this.els.diceRow.querySelectorAll('.die3d-btn').forEach((btn) => {
+      const idx = Number(btn.dataset.dieIdx);
+      btn.addEventListener('click', () => {
+        if (this._canPickCardDieNow) {
+          this.activeCardDieIndex = idx;
+          this.cb.onRequestRender();
+        } else if (this._canToggleHoldNow) {
+          this.localHeld[idx] = !this.localHeld[idx];
+          this.cb.onToggleHold(this.localHeld.slice(), this.localHeld[idx]);
+        }
+      });
+    });
+  }
+
+  _renderDiceStage(state, { selfIdx, names, canAct, isSpectator, activeHero, defenderHero, timerSample }) {
+    const rollNum = 3 - state.rollsLeft;
+    const isMyTurn = state.activePlayer === selfIdx && !isSpectator;
+    const ownerPrefix = isMyTurn ? 'ВАШ ХОД' : `ХОД: ${names[state.activePlayer].toUpperCase()}`;
+
+    if (this.activeCardId) {
+      const card = getCardById(this.activeCardId);
+      this.els.stageTitle.textContent = `КАРТА «${card ? card.name.toUpperCase() : ''}» • ВЫБЕРИТЕ КУБ`;
+    } else if (state.phase === PHASES.OFFENSE_ROLL) {
+      this.els.stageTitle.textContent = `${ownerPrefix} • БРОСОК (${rollNum}/3)`;
+    } else if (state.phase === PHASES.SKILL_SELECT) {
+      this.els.stageTitle.textContent = `${ownerPrefix} • ВЫБОР УМЕНИЯ`;
+    } else if (state.phase === PHASES.REACTION_WINDOW) {
+      this.els.stageTitle.textContent = 'ОКНО РЕАКЦИИ • КАРТЫ CP';
+    } else if (state.phase === PHASES.DEFENSE_ROLL) {
+      this.els.stageTitle.textContent = `ЗАЩИТА: ${defenderHero.name.toUpperCase()} (${defenderHero.defenseDice} КУБ.)`;
+    } else {
+      this.els.stageTitle.textContent = 'ДУЭЛЬ ЗАВЕРШЕНА';
+    }
+
+    // Reaction bar
+    const inReaction = state.phase === PHASES.REACTION_WINDOW;
+    this.els.reactionBar.classList.toggle('visible', inReaction);
+    if (inReaction) {
+      const defenderIsSelf = 1 - state.activePlayer === selfIdx;
+      const skillName = state.pendingSkill ? state.pendingSkill.skill.name : 'Атака';
+      this.els.reactionText.textContent =
+        defenderIsSelf && canAct
+          ? `Враг применил «${skillName}» — сыграть карту?`
+          : 'Соперник думает над реакцией...';
+      const sec = timerSample && timerSample.active ? timerSample.remainingSec : 0;
+      const pct = timerSample && timerSample.active ? Math.round(timerSample.ratio * 100) : 0;
+      this.els.reactionTimerText.textContent = `${sec}с`;
+      this.els.reactionFill.style.width = `${pct}%`;
+    }
+
+    // 3D Dice update
+    const isDefense = state.phase === PHASES.DEFENSE_ROLL;
+    const displayHero = isDefense ? defenderHero : activeHero;
+    const dieCount = isDefense ? defenderHero.defenseDice : 5;
+
+    this._canToggleHoldNow =
+      !isDefense &&
+      canAct &&
+      state.activePlayer === selfIdx &&
+      state.phase === PHASES.OFFENSE_ROLL &&
+      state.dice.length === 5 &&
+      state.rollsLeft > 0 &&
+      !this.activeCardId;
+
+    this._canPickCardDieNow =
+      !isDefense && Boolean(this.activeCardId) && canAct && state.dice.length === 5;
+
+    this._ensureDice3dNodes(displayHero, dieCount);
+
+    const hasRolled = !isDefense && state.dice.length === 5;
+    const heldArr =
+      state.activePlayer === selfIdx && canAct
+        ? this.localHeld
+        : this.remotePreviewHeld;
+
+    const btns = this.els.diceRow.querySelectorAll('.die3d-btn');
+    btns.forEach((btn, idx) => {
+      const val = hasRolled ? state.dice[idx] : ((idx % 6) + 1);
+      const isHeld = hasRolled && Boolean(heldArr[idx]) && state.phase === PHASES.OFFENSE_ROLL;
+      const isCardTarget = this._canPickCardDieNow && this.activeCardDieIndex === idx;
+
+      btn.disabled = !this._canToggleHoldNow && !this._canPickCardDieNow;
+      btn.classList.toggle('empty', !hasRolled);
+      btn.classList.toggle('held', isHeld);
+      btn.classList.toggle('card-target', isCardTarget);
+
+      // Smooth 3D rotation to target face + accumulated full spins
+      const cube = btn.querySelector('.die3d-cube');
+      if (cube) {
+        const base = FACE_ANGLES[val] || FACE_ANGLES[1];
+        const spins = this.spinCycles[idx] || 0;
+        const spinX = spins * (idx % 2 === 0 ? 360 : 720);
+        const spinY = spins * (idx % 2 === 0 ? 720 : 360);
+        cube.style.transform = `rotateX(${base.x + spinX}deg) rotateY(${base.y + spinY}deg)`;
+      }
+
+      if (this.pendingBounceIndices.includes(idx)) {
+        btn.classList.remove('bouncing');
+        void btn.offsetWidth;
+        btn.classList.add('bouncing');
+      }
+    });
+    this.pendingBounceIndices = [];
+
+    // Inline card picker bar
+    const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
+    const showPicker = Boolean(activeCard && this._canPickCardDieNow);
+    this.els.cardPickerBar.classList.toggle('visible', showPicker);
+    if (showPicker) {
+      if (this.activeCardDieIndex === null) {
+        this.els.cardPickerLabel.textContent = `«${activeCard.name}»: тапните по кубу`;
+        this.els.btnCardMinus.style.display = 'none';
+        this.els.btnCardPlus.style.display = 'none';
+        this.els.btnCardConfirm.style.display = 'none';
+      } else {
+        const val = state.dice[this.activeCardDieIndex];
+        this.els.cardPickerLabel.textContent = `Куб #${this.activeCardDieIndex + 1} (${val}):`;
+        if (activeCard.needsDelta) {
+          this.els.btnCardMinus.style.display = 'inline-flex';
+          this.els.btnCardPlus.style.display = 'inline-flex';
+          this.els.btnCardConfirm.style.display = 'none';
+          this.els.btnCardMinus.disabled = val <= 1;
+          this.els.btnCardPlus.disabled = val >= 6;
+        } else {
+          this.els.btnCardMinus.style.display = 'none';
+          this.els.btnCardPlus.style.display = 'none';
+          this.els.btnCardConfirm.style.display = 'inline-flex';
+          this.els.btnCardConfirm.disabled = activeCard.id === 'set_six' && val === 6;
+          this.els.btnCardConfirm.textContent =
+            activeCard.id === 'set_six' ? 'Поставить 6' : 'Перебросить';
+        }
+      }
+    }
+  }
+
+  _renderSkillRows(hero, evalItems, { canApplySkill }) {
+    this.els.skillRows.innerHTML = evalItems
+      .map((item) => {
+        const s = item.skill;
+        const cls = ['skill-strip'];
+        if (item.matched) cls.push('ready');
+        else if (item.nearMiss) cls.push('near-miss');
+        if (s.ultimate) cls.push('ultimate');
+
+        const effectShort =
+          item.matched && item.effect?.damage
+            ? `${item.effect.damage} ур.${s.unblockable ? ' небл.' : ''}`
+            : s.shortEffect;
+
+        const readyChip = item.matched ? '<span class="ready-chip">ГОТОВО</span>' : '';
+        const rightHtml = item.matched
+          ? canApplySkill
+            ? `<button type="button" class="btn-apply-inline" data-apply-skill="${s.id}">ПРИМЕНИТЬ</button>`
+            : ''
+          : `<span class="missing-hint ${item.hintTone}">${item.missingHint}</span>`;
+
+        return `
+          <div class="${cls.join(' ')}" data-inspect-skill="${s.id}">
+            <div class="skill-strip-left">
+              <div class="skill-strip-ico">${svgIcon(s.icon)}</div>
+              <div class="skill-strip-text">
+                <div class="skill-strip-row1">
+                  ${readyChip}
+                  <span class="skill-strip-name">${s.name}</span>
+                </div>
+                <div class="skill-strip-row2">
+                  <span class="skill-strip-req">${s.shortReq}</span>
+                  <span class="skill-strip-eff">· ${effectShort}</span>
+                </div>
+              </div>
+            </div>
+            <div class="skill-strip-right">${rightHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.els.skillRows.querySelectorAll('[data-apply-skill]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.cb.onApplySkill(btn.dataset.applySkill);
+      });
+    });
+
+    this.els.skillRows.querySelectorAll('[data-inspect-skill]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const found = evalItems.find((it) => it.skill.id === row.dataset.inspectSkill);
+        if (found) this.cb.onInspectSkill(hero, found.skill);
+      });
+    });
+  }
+
+  _renderFeed(logEntries, { selfHero, unreadChat, isSpectator }) {
+    const isChat = this.feedTab === 'chat';
+    this.els.tabFeedChat?.classList.toggle('active', isChat);
+    this.els.tabFeedBattle?.classList.toggle('active', !isChat);
+    this.els.tabFeedChat?.classList.toggle('has-unread', !isChat && unreadChat > 0);
+    if (this.els.tabFeedChat) {
+      this.els.tabFeedChat.textContent = !isChat && unreadChat > 0 ? `Чат (${unreadChat})` : 'Чат';
+    }
+
+    // Chat tab: ONLY 5 inked gothic pictograms (zero text box!)
+    if (this.els.arenaEmotes) {
+      const showEmotes = isChat && !isSpectator && selfHero && Array.isArray(selfHero.emotes);
+      this.els.arenaEmotes.style.display = showEmotes ? 'grid' : 'none';
+      if (showEmotes && this.els.arenaEmotes.dataset.heroId !== selfHero.id) {
+        this.els.arenaEmotes.dataset.heroId = selfHero.id;
+        this.els.arenaEmotes.innerHTML = selfHero.emotes
+          .map(
+            (em) =>
+              `<button type="button" class="emote-icon-btn" data-emote-id="${em.id}" title="${em.label}: ${escapeHtml(em.text)}" aria-label="${em.label}">${svgIcon(em.icon)}</button>`
+          )
+          .join('');
+        this.els.arenaEmotes.querySelectorAll('[data-emote-id]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const found = selfHero.emotes.find((e) => e.id === btn.dataset.emoteId);
+            if (found) this.cb.onSendChat?.(found.text);
+          });
+        });
+      }
+    }
+
+    // Battle tab: Combat log ONLY
+    if (this.els.arenaFeed) {
+      this.els.arenaFeed.classList.toggle('visible', !isChat);
+      if (!isChat) {
+        const entries = logEntries || [];
+        const html = entries.length
+          ? entries
+              .slice(-30)
+              .map(
+                (l) =>
+                  `<div class="feed-line ${l.tone || ''}"><strong>Р${l.round || 1}:</strong> ${escapeHtml(l.text)}</div>`
+              )
+              .join('')
+          : '<div class="feed-line">Сделайте первый бросок костей!</div>';
+        if (this.els.arenaFeed.dataset.lastHtml !== html) {
+          this.els.arenaFeed.dataset.lastHtml = html;
+          this.els.arenaFeed.innerHTML = html;
+          this.els.arenaFeed.scrollTop = this.els.arenaFeed.scrollHeight;
+        }
+      }
+    }
+  }
+
+  _renderCta(state, { canAct, isSpectator, evals }) {
+    const btnMain = this.els.btnPrimaryCta;
+    const boneL = svgIcon('ui-dice-bone');
+    const boneR = svgIcon('ui-dice-bone');
+
+    if (isSpectator) {
+      btnMain.className = 'btn btn-bronze';
+      btnMain.disabled = true;
+      btnMain.textContent = 'НАБЛЮДЕНИЕ ЗА ДУЭЛЬЮ';
+      return;
+    }
+
+    if (state.phase === PHASES.MATCH_END) {
+      btnMain.className = 'btn btn-grimoire';
+      btnMain.disabled = false;
+      btnMain.textContent = 'ИТОГИ ДУЭЛИ';
+      return;
+    }
+
+    if (!canAct) {
+      btnMain.className = 'btn btn-bronze';
+      btnMain.disabled = true;
+      btnMain.textContent = 'ХОД СОПЕРНИКА...';
+      return;
+    }
+
+    if (state.phase === PHASES.REACTION_WINDOW) {
+      btnMain.className = 'btn btn-bronze';
+      btnMain.disabled = false;
+      btnMain.innerHTML = `${svgIcon('ui-step-next')}<span>ПРОПУСТИТЬ РЕАКЦИЮ</span>`;
+      return;
+    }
+
+    if (state.phase === PHASES.DEFENSE_ROLL) {
+      btnMain.className = 'btn btn-grimoire';
+      btnMain.disabled = false;
+      btnMain.innerHTML = `${boneL}<span>БРОСИТЬ ЗАЩИТУ</span>${boneR}`;
+      return;
+    }
+
+    if (state.phase === PHASES.OFFENSE_ROLL) {
+      btnMain.className = 'btn btn-grimoire';
+      btnMain.disabled = false;
+      if (state.dice.length < 5) {
+        btnMain.innerHTML = `${boneL}<span>БРОСИТЬ КОСТИ (3)</span>${boneR}`;
+        return;
+      }
+
+      const unheldCount = this.localHeld.filter((h) => !h).length;
+      if (unheldCount > 0) {
+        btnMain.innerHTML = `${boneL}<span>ПЕРЕБРОСИТЬ (${state.rollsLeft})</span>${boneR}`;
+      } else {
+        const best = evals.filter((e) => e.matched).sort((a, b) => b.score - a.score)[0];
+        btnMain.className = best ? 'btn btn-jade' : 'btn btn-bronze';
+        btnMain.innerHTML = best
+          ? `<span>ПРИМЕНИТЬ: ${best.skill.name.toUpperCase()}</span>`
+          : `<span>ПЕРЕДЫШКА (+1 CP / +1 HP)</span>`;
+      }
+      return;
+    }
+
+    if (state.phase === PHASES.SKILL_SELECT) {
+      const best = evals.filter((e) => e.matched).sort((a, b) => b.score - a.score)[0];
+      btnMain.disabled = false;
+      if (best) {
+        btnMain.className = 'btn btn-jade';
+        btnMain.innerHTML = `<span>ПРИМЕНИТЬ: ${best.skill.name.toUpperCase()}</span>`;
+      } else {
+        btnMain.className = 'btn btn-bronze';
+        btnMain.innerHTML = `<span>ПЕРЕДЫШКА (+1 CP и +1 HP)</span>`;
+      }
+    }
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}

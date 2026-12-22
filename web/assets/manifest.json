@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "budgetKb": 500,
+  "preload": [
+    {
+      "id": "sprite",
+      "type": "svg-sprite",
+      "path": "./assets/icons/sprite.svg"
+    },
+    {
+      "id": "portrait-berserker",
+      "type": "image",
+      "path": "./assets/art/portrait_berserker.jpg"
+    },
+    {
+      "id": "portrait-paladin",
+      "type": "image",
+      "path": "./assets/art/portrait_paladin.jpg"
+    },
+    {
+      "id": "arena-tavern",
+      "type": "image",
+      "path": "./assets/art/arena_tavern.jpg"
+    }
+  ],
+  "lazy": []
+}

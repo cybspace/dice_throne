@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#141110" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DICE THRONE: ДУЭЛИ</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+    <!-- Soft SW Update Banner -->
+    <div id="update-banner" class="update-banner" role="status">
+      <span>Доступно обновление игры</span>
+      <button id="btn-update-reload" type="button" class="btn btn-amber btn-sm">Обновить</button>
+    </div>
+
+    <!-- =================== HOME SCREEN =================== -->
+    <section id="screen-home" class="screen active" aria-label="Главное меню">
+      <div class="home-hero">
+        <div class="home-vs-emblem">
+          <svg class="ico" aria-hidden="true"><use href="#ui-crown"></use></svg>
+        </div>
+        <h1 class="home-title">DICE THRONE: ДУЭЛИ</h1>
+        <p class="home-subtitle">Тёмный гримуар · Боевой покер на костях 1v1</p>
+      </div>
+
+      <div id="preset-switch" class="preset-switch" role="group" aria-label="Режим дуэли">
+        <button type="button" class="preset-btn active" data-preset-id="classic">
+          <strong>Классик</strong>
+          <span>30 HP · 45с · Карты CP</span>
+        </button>
+        <button type="button" class="preset-btn" data-preset-id="blitz">
+          <strong>Блиц</strong>
+          <span>22 HP · 25с · Быстрая дуэль</span>
+        </button>
+      </div>
+
+      <div class="home-actions">
+        <button id="btn-mode-online" type="button" class="btn btn-grimoire">
+          <svg class="ico" aria-hidden="true"><use href="#ui-share"></use></svg>
+          <span>Создать 1v1 дуэль в чат</span>
+        </button>
+
+        <div class="home-card-row">
+          <button id="btn-mode-ai" type="button" class="btn btn-bronze">
+            <svg class="ico" aria-hidden="true"><use href="#skill-swords"></use></svg>
+            <span>Против AI</span>
+          </button>
+          <button id="btn-mode-hotseat" type="button" class="btn btn-ghost">
+            <svg class="ico" aria-hidden="true"><use href="#ui-dice-bone"></use></svg>
+            <span>На 1 экране</span>
+          </button>
+        </div>
+
+        <div class="join-box">
+          <input id="input-join-token" class="join-input" type="text" placeholder="Код комнаты или ?startapp=..." autocomplete="off" />
+          <button id="btn-join-token" type="button" class="btn btn-bronze btn-sm">Войти</button>
+        </div>
+      </div>
+
+      <div class="home-footer">
+        <span id="home-stats">Побед: 0 · Поражений: 0</span>
+        <span id="home-version">v0.5</span>
+      </div>
+    </section>
+
+    <!-- =================== OFFLINE / HOTSEAT HERO PICK =================== -->
+    <section id="screen-pick" class="screen" aria-label="Выбор героя">
+      <div class="topbar-nav">
+        <button id="btn-pick-back" type="button" class="btn btn-ghost btn-sm">Назад</button>
+        <h2 id="pick-title" class="screen-heading">Выбор героя</h2>
+        <span style="width:54px"></span>
+      </div>
+      <p id="pick-subtitle" class="pick-subtitle">Выберите чемпиона для дуэли</p>
+      <div id="pick-hero-cards" class="hero-cards"></div>
+    </section>
+
+    <!-- =================== ONLINE DUEL LOBBY =================== -->
+    <section id="screen-lobby" class="screen" aria-label="Лобби живой дуэли">
+      <div class="topbar-nav">
+        <button id="btn-lobby-leave" type="button" class="btn btn-ghost btn-sm">Выйти</button>
+        <h2 class="screen-heading">Живая дуэль 1v1</h2>
+        <span id="lobby-preset-badge" class="net-pill">Классик</span>
+      </div>
+
+      <div class="lobby-panel">
+        <div class="lobby-status-row">
+          <span class="net-pill">
+            <span id="lobby-net-dot" class="net-dot connecting"></span>
+            <span id="lobby-net-label">Подключение к реле...</span>
+          </span>
+        </div>
+
+        <div id="lobby-slots" class="lobby-slots"></div>
+
+        <div class="lobby-token-box">
+          <span id="lobby-token-text" class="lobby-token-text">---</span>
+          <button id="btn-lobby-copy" type="button" class="btn btn-ghost btn-sm">
+            <svg class="ico" aria-hidden="true"><use href="#ui-copy"></use></svg>
+            <span>Код</span>
+          </button>
+        </div>
+
+        <button id="btn-lobby-share" type="button" class="btn btn-grimoire">
+          <svg class="ico" aria-hidden="true"><use href="#ui-share"></use></svg>
+          <span>Бросить вызов в чат</span>
+        </button>
+      </div>
+
+      <div id="lobby-spectator-note" class="lobby-panel" style="display:none">
+        <span class="pick-subtitle">Стол занят двумя дуэлянтами — вы подключены как зритель.</span>
+        <button id="btn-spectator-new" type="button" class="btn btn-ghost btn-sm">Создать свой стол</button>
+      </div>
+
+      <div id="lobby-hero-wrap" class="lobby-panel" style="display:none">
+        <p id="lobby-hero-hint" class="pick-subtitle">Слепой выбор героя</p>
+        <div id="lobby-hero-cards" class="hero-cards"></div>
+      </div>
+    </section>
+
+    <!-- =================== ARENA — DARK GRIMOIRE (2_dark_grimoire_v2.jpg) =================== -->
+    <section id="screen-arena" class="screen" aria-label="Арена дуэли">
+      <div id="spell-banner" class="spell-banner" aria-live="polite">
+        <div id="spell-banner-title" class="spell-banner-title"></div>
+        <div id="spell-banner-sub" class="spell-banner-sub"></div>
+      </div>
+
+      <!-- 1. Top Gothic VS Banner (exact match to 2_dark_grimoire_v2.jpg) -->
+      <div class="vs-header">
+        <div class="vs-banner-bar" aria-hidden="true"></div>
+        <div id="vs-card-left" class="player-card left"></div>
+        <div id="emote-bubble-left" class="emote-bubble left"></div>
+
+        <div class="vs-center">
+          <div class="vs-hourglass-wrap">
+            <svg class="vs-hourglass-svg" aria-hidden="true"><use href="#ui-hourglass-art"></use></svg>
+            <span id="vs-timer" class="hourglass-timer"></span>
+          </div>
+          <div class="vs-medallion-wrap" aria-hidden="true">
+            <svg class="vs-medallion-svg"><use href="#ui-vs-medallion"></use></svg>
+          </div>
+          <div class="round-ribbon-wrap">
+            <svg class="round-ribbon-svg" aria-hidden="true"><use href="#ui-round-ribbon"></use></svg>
+            <span id="vs-round-label" class="round-ribbon-text">РАУНД 1</span>
+          </div>
+        </div>
+
+        <div id="vs-card-right" class="player-card right"></div>
+        <div id="emote-bubble-right" class="emote-bubble right"></div>
+      </div>
+
+      <!-- 2. Candlelit Oak Tavern Board + Real 3D Spinning Bone Dice -->
+      <div class="dice-stage">
+        <span class="candle-flicker tl" aria-hidden="true"></span>
+        <span class="candle-flicker tr" aria-hidden="true"></span>
+        <span class="candle-flicker bl" aria-hidden="true"></span>
+        <span class="candle-flicker br" aria-hidden="true"></span>
+
+        <div id="spectator-pill" class="spectator-pill">
+          <svg class="ico" aria-hidden="true"><use href="#ui-eye"></use></svg>
+          <span>Режим зрителя — прямой эфир</span>
+        </div>
+        <div id="reconnect-banner" class="reconnect-banner">
+          <span id="reconnect-text">Соперник переподключается...</span>
+          <button id="btn-claim-win" type="button" class="btn btn-amber btn-sm" style="display:none">Засчитать победу</button>
+        </div>
+
+        <span id="stage-title" class="stage-phase-pill">ВАШ ХОД • БРОСОК (0/3)</span>
+
+        <div id="reaction-bar" class="reaction-bar">
+          <div class="reaction-row">
+            <span id="reaction-text">Окно реакции!</span>
+            <span id="reaction-timer-text">7с</span>
+          </div>
+          <div class="reaction-track">
+            <div id="reaction-fill" class="reaction-fill" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div id="dice-row" class="dice-row"></div>
+
+        <div id="card-picker-bar" class="card-picker-bar">
+          <span id="card-picker-label">Выберите куб:</span>
+          <div class="card-picker-btns">
+            <button id="btn-card-minus" type="button" class="btn btn-crimson btn-sm">-1</button>
+            <button id="btn-card-plus" type="button" class="btn btn-jade btn-sm">+1</button>
+            <button id="btn-card-confirm" type="button" class="btn btn-amber btn-sm" style="display:none">Применить</button>
+            <button id="btn-card-cancel" type="button" class="btn btn-ghost btn-sm">Отмена</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. FULL-WIDTH 6 Weathered Parchment Skill Strips -->
+      <div class="skills-panel">
+        <div id="skill-rows" class="skill-rows"></div>
+      </div>
+
+      <!-- 4. Compact Parchment Tab Bar: «Чат» (5 Pictograms ONLY) | «Бой» (Battle Log) -->
+      <div class="feed-panel">
+        <div class="feed-tabs" role="tablist">
+          <button id="tab-feed-chat" type="button" class="feed-tab-btn active" role="tab">Чат</button>
+          <button id="tab-feed-battle" type="button" class="feed-tab-btn" role="tab">Бой</button>
+        </div>
+        <div class="feed-tray">
+          <div id="arena-emotes" class="arena-emotes"></div>
+          <div id="arena-feed" class="arena-feed" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <!-- 5. Crimson-Gold Primary Action Button -->
+      <div class="cta-stack">
+        <button id="btn-primary-cta" type="button" class="btn btn-grimoire">БРОСИТЬ КУБЫ</button>
+      </div>
+
+      <!-- 6. Bottom 3-Icon Iron Dock -->
+      <div class="bottom-dock">
+        <button id="btn-dock-book" type="button" class="dock-btn" title="Книга умений">
+          <svg class="ico" aria-hidden="true"><use href="#ui-book"></use></svg>
+          <span>КНИГА</span>
+        </button>
+        <button id="btn-dock-cards" type="button" class="dock-btn" title="Тактические карты">
+          <svg class="ico" aria-hidden="true"><use href="#ui-cards"></use></svg>
+          <span>КАРТЫ (1)</span>
+        </button>
+        <button id="btn-dock-settings" type="button" class="dock-btn" aria-label="Настройки" title="Настройки">
+          <svg class="ico" aria-hidden="true"><use href="#ui-gear"></use></svg>
+          <span>МЕНЮ</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- =================== INSPECTOR / BOOK / CARDS MODAL =================== -->
+    <div id="modal-inspector" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 id="inspector-title" class="modal-title">Справка</h3>
+        <div id="inspector-body" class="modal-body"></div>
+        <button id="btn-inspector-close" type="button" class="btn btn-ghost">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- =================== SETTINGS / PAUSE MODAL =================== -->
+    <div id="modal-menu" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 class="modal-title">Настройки дуэли</h3>
+        <div class="modal-body">
+          <p style="margin:0">Тап по кубу заковывает его в цепи. Клик по любой полоске скилла открывает подробности.</p>
+        </div>
+        <button id="btn-menu-sound" type="button" class="btn btn-ghost">Звук: Вкл</button>
+        <button id="btn-menu-resign" type="button" class="btn btn-crimson">Сдаться</button>
+        <button id="btn-menu-home" type="button" class="btn btn-ghost">Выйти в меню</button>
+        <button id="btn-menu-close" type="button" class="btn btn-grimoire">Продолжить</button>
+      </div>
+    </div>
+
+    <!-- =================== MATCH END MODAL =================== -->
+    <div id="modal-end" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 id="end-title" class="modal-title">Победа!</h3>
+        <div id="end-subtitle" class="modal-body"></div>
+        <div id="end-stats" class="stats-grid"></div>
+        <button id="btn-end-rematch" type="button" class="btn btn-grimoire">Реванш</button>
+        <button id="btn-end-home" type="button" class="btn btn-ghost">В главное меню</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status"></div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""
+Zero-dependency (Python 3 stdlib) project verifier for Dice Throne Lite.
+Checks:
+  1. PWA manifest.webmanifest (relative start_url/scope, existing non-empty icons).
+  2. Service Worker web/sw.js (all code .js/.css in PRECACHE_ASSETS, paths exist, navigate -> ./index.html).
+  3. Asset manifest web/assets/manifest.json (paths exist, preload budget <= 500 KB).
+  4. HTML & security lint (no sync telegram-web-app.js, no hardcoded bot tokens, all static getElementById match index.html).
+  5. ESM import graph (relative imports resolve; js/engine/ imports zero forbidden layers/globals).
+  6. Local HTTP smoke-test on 127.0.0.1:0 (HTTP 200 and non-empty body for every asset).
+"""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import json
+import re
+import socketserver
+import sys
+import threading
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+
+errors: list[str] = []
+
+
+def fail(msg: str) -> None:
+    errors.append(msg)
+    print(f"[FAIL] {msg}")
+
+
+def ok(msg: str) -> None:
+    print(f"[OK]   {msg}")
+
+
+def check_manifest() -> None:
+    manifest_path = WEB / "manifest.webmanifest"
+    if not manifest_path.is_file():
+        fail("Missing web/manifest.webmanifest")
+        return
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for field in ("start_url", "scope"):
+        val = data.get(field, "")
+        if not isinstance(val, str) or not val.startswith("./"):
+            fail(f"manifest.webmanifest {field} must be relative './' (got {val!r})")
+    icons = data.get("icons", [])
+    if not icons:
+        fail("manifest.webmanifest has no icons")
+    for icon in icons:
+        rel = icon.get("src", "").lstrip("./")
+        p = WEB / rel
+        if not p.is_file() or p.stat().st_size == 0:
+            fail(f"Manifest icon missing or empty: {rel}")
+    ok("manifest.webmanifest validated")
+
+
+def check_sw() -> None:
+    sw_path = WEB / "sw.js"
+    if not sw_path.is_file():
+        fail("Missing web/sw.js")
+        return
+    sw_text = sw_path.read_text(encoding="utf-8")
+
+    if "req.mode === 'navigate'" not in sw_text or "./index.html" not in sw_text:
+        fail("sw.js must map navigate requests to ./index.html")
+
+    m = re.search(r"PRECACHE_ASSETS\s*=\s*\[(.*?)\];", sw_text, re.S)
+    if not m:
+        fail("Could not parse PRECACHE_ASSETS array in web/sw.js")
+        return
+
+    precache_entries = re.findall(r"['\"]([^'\"]+)['\"]", m.group(1))
+    precache_set = set()
+    for entry in precache_entries:
+        if entry == "./":
+            continue
+        norm = entry.lstrip("./")
+        precache_set.add(norm)
+        target = WEB / norm
+        if not target.is_file():
+            fail(f"sw.js PRECACHE_ASSETS path does not exist: {entry}")
+
+    # Every code file under web/js/ and web/css/ must be precached
+    for folder in ("js", "css"):
+        for f in (WEB / folder).rglob("*"):
+            if f.is_file() and f.suffix in (".js", ".css"):
+                rel = f.relative_to(WEB).as_posix()
+                if rel not in precache_set:
+                    fail(f"Code file missing from sw.js PRECACHE_ASSETS: ./{rel}")
+
+    ok(f"sw.js validated ({len(precache_set)} precached paths)")
+
+
+def check_asset_manifest() -> None:
+    am_path = WEB / "assets" / "manifest.json"
+    if not am_path.is_file():
+        fail("Missing web/assets/manifest.json")
+        return
+    data = json.loads(am_path.read_text(encoding="utf-8"))
+    budget_kb = data.get("budgetKb", 500)
+    total_bytes = 0
+    for item in data.get("preload", []):
+        rel = item.get("path", "").lstrip("./")
+        p = WEB / rel
+        if not p.is_file() or p.stat().st_size == 0:
+            fail(f"Asset manifest preload entry missing/empty: {rel}")
+        else:
+            total_bytes += p.stat().st_size
+    if total_bytes > budget_kb * 1024:
+        fail(f"Preload asset budget exceeded: {total_bytes / 1024:.1f} KB > {budget_kb} KB")
+    ok(f"assets/manifest.json validated ({total_bytes / 1024:.1f} KB / {budget_kb} KB)")
+
+
+def check_html_and_ids() -> None:
+    index_path = WEB / "index.html"
+    html = index_path.read_text(encoding="utf-8")
+
+    if "telegram-web-app.js" in html:
+        fail("index.html must NOT load telegram-web-app.js synchronously!")
+
+    html_ids = set(re.findall(r'\bid=["\']([^"\']+)["\']', html))
+    bot_token_re = re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b")
+
+    for js_file in (WEB / "js").rglob("*.js"):
+        src = js_file.read_text(encoding="utf-8")
+        if bot_token_re.search(src):
+            fail(f"Possible hardcoded Telegram bot token in {js_file.relative_to(ROOT)}")
+
+        for found_id in re.findall(r"document\.getElementById\(\s*['\"]([^'\"]+)['\"]\s*\)", src):
+            if found_id == "svg-sprite-host":
+                continue  # dynamically created by asset-store.js
+            if found_id not in html_ids:
+                fail(
+                    f"getElementById('{found_id}') in {js_file.relative_to(ROOT)} not found in web/index.html"
+                )
+
+    ok("HTML, security lint, and getElementById cross-check passed")
+
+
+def check_esm_graph_and_engine_purity() -> None:
+    import_re = re.compile(r"(?:import|export)\s+[^'\"]*?from\s+['\"](\.[^'\"]+)['\"]")
+    forbidden_engine_tokens = (
+        "window.",
+        "document.",
+        "localStorage",
+        "WebSocket",
+        "RTCPeerConnection",
+        "AudioContext",
+        "Telegram",
+    )
+
+    for js_file in list((WEB / "js").rglob("*.js")) + list((WEB / "tests").rglob("*.js")):
+        src = js_file.read_text(encoding="utf-8")
+        rel_posix = js_file.relative_to(WEB).as_posix()
+
+        for target in import_re.findall(src):
+            resolved = (js_file.parent / target).resolve()
+            if not resolved.is_file():
+                fail(f"Broken ESM import in {rel_posix}: {target}")
+            if rel_posix.startswith("js/engine/"):
+                res_rel = resolved.relative_to(WEB).as_posix()
+                if not (res_rel.startswith("js/engine/") or res_rel.startswith("js/data/")):
+                    fail(f"Engine layer violation: {rel_posix} imports {res_rel}")
+
+        if rel_posix.startswith("js/engine/"):
+            code_only = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+            code_only = re.sub(r"//.*", "", code_only)
+            for tok in forbidden_engine_tokens:
+                if tok in code_only:
+                    fail(f"Headless engine purity violation: '{tok}' found in {rel_posix}")
+
+    ok("ESM import graph and headless js/engine/ purity verified")
+
+
+def check_http_smoke() -> None:
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
+
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(WEB), **kwargs)
+
+        def log_message(self, format, *args):
+            pass
+
+    class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        checked = 0
+        for f in WEB.rglob("*"):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(WEB).as_posix()
+            url = f"http://127.0.0.1:{port}/{rel}"
+            with opener.open(url, timeout=5) as resp:
+                body = resp.read()
+                if resp.status != 200 or len(body) == 0:
+                    fail(f"HTTP smoke failed for /{rel}: status={resp.status}, bytes={len(body)}")
+            checked += 1
+        ok(f"Local HTTP smoke-test passed ({checked} files served with HTTP 200)")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def main() -> int:
+    check_manifest()
+    check_sw()
+    check_asset_manifest()
+    check_html_and_ids()
+    check_esm_graph_and_engine_purity()
+    check_http_smoke()
+
+    if errors:
+        print(f"\nVerification FAILED with {len(errors)} error(s).")
+        return 1
+    print("\nALL VERIFICATION CHECKS PASSED.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

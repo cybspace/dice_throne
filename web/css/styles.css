@@ -1,0 +1,1635 @@
+/* DICE THRONE: ДУЭЛИ — Dark Grimoire & Inked Gothic + Real 3D Spinning Bone Dice */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-void);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.25;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.ico {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.14em;
+  flex-shrink: 0;
+}
+
+/* Main Portrait App Shell — Soot & Cross-Hatched Gothic Vignette */
+#app-shell {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  min-width: 0;
+  height: 100dvh;
+  margin: 0 auto;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 24%, rgba(199, 154, 78, 0.1), transparent 58%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(0, 0, 0, 0.16) 0px,
+      rgba(0, 0, 0, 0.16) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, #171312 0%, #100d0d 55%, #0c0a0a 100%);
+  border-left: 2px solid #2b231e;
+  border-right: 2px solid #2b231e;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--tg-safe-top);
+  padding-bottom: var(--tg-safe-bottom);
+}
+
+#fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.screen {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: none;
+  flex-direction: column;
+}
+
+.screen.active { display: flex; }
+
+/* Update Banner & Toast */
+.update-banner {
+  position: absolute;
+  top: calc(var(--tg-safe-top) + 8px);
+  left: 10px;
+  right: 10px;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: #221b18;
+  border: 2px solid var(--gold-main);
+  box-shadow: var(--shadow-heavy);
+  font-size: 12px;
+}
+
+.update-banner.visible { display: flex; }
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--tg-safe-bottom) + 64px);
+  transform: translateX(-50%) translateY(12px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 95;
+  max-width: 90%;
+  padding: 7px 14px;
+  border-radius: 6px;
+  background: #1d1715;
+  border: 2px solid var(--gold-main);
+  color: var(--gold-bright);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.8);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* =================== FORGED GOTHIC BUTTONS =================== */
+.btn {
+  appearance: none;
+  border: 2px solid #0e0b0a;
+  box-shadow: inset 0 0 0 1.5px rgba(199, 154, 78, 0.35), 0 4px 10px rgba(0, 0, 0, 0.65);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #342d29 0%, #201b18 100%);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: 13px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:active:not(:disabled) { transform: scale(0.975); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+/* Signature Blood-Crimson & Iron-Gold Roll Button from 2_dark_grimoire_v2.jpg */
+.btn-grimoire {
+  background: linear-gradient(180deg, #9f2922 0%, #6d1814 55%, #4a0f0d 100%);
+  border: 2px solid #120b0a;
+  box-shadow:
+    inset 0 0 0 1.5px #d49b54,
+    0 0 18px rgba(217, 68, 42, 0.42),
+    0 6px 14px rgba(0, 0, 0, 0.78);
+  color: #f6e7c8;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.9);
+}
+
+.btn-jade {
+  background: linear-gradient(180deg, #218c5f 0%, #13543a 100%);
+  border: 2px solid #0c1f17;
+  box-shadow: inset 0 0 0 1.5px #57e6a0, 0 0 16px rgba(73, 226, 149, 0.35);
+  color: #f2fff8;
+  font-family: var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.btn-bronze {
+  background: linear-gradient(180deg, #4b3d30 0%, #2d241d 100%);
+  border: 2px solid #120d0a;
+  box-shadow: inset 0 0 0 1.5px rgba(199, 154, 78, 0.5);
+  color: #ebd7b2;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.btn-amber {
+  background: linear-gradient(180deg, #c98834 0%, #8b5418 100%);
+  border: 2px solid #140e0a;
+  box-shadow: inset 0 0 0 1.5px #f2cf83;
+  color: #fff8e8;
+  text-transform: uppercase;
+}
+
+.btn-crimson {
+  background: linear-gradient(180deg, #a62424 0%, #6b1414 100%);
+  border: 2px solid #140b0b;
+  box-shadow: inset 0 0 0 1.5px #e37979;
+  color: #fff4f4;
+}
+
+.btn-ghost {
+  background: linear-gradient(180deg, #2c2623 0%, #1c1816 100%);
+  color: var(--ink-primary);
+}
+
+.btn-sm {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+/* =================== HOME / PICK / LOBBY (DARK GRIMOIRE) =================== */
+#screen-home {
+  padding: 18px 16px 14px;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.home-hero { text-align: center; padding-top: 8px; }
+
+.home-vs-emblem {
+  width: 74px;
+  height: 74px;
+  margin: 0 auto 10px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 35% 30%, #4b3624, #1b1412);
+  border: 2.5px solid #0e0a09;
+  box-shadow: inset 0 0 0 2px var(--gold-main), 0 0 24px rgba(199, 154, 78, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gold-bright);
+  font-size: 36px;
+}
+
+.home-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  color: var(--gold-bright);
+  text-shadow: 0 3px 8px rgba(0, 0, 0, 0.9);
+}
+
+.home-subtitle {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.preset-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px;
+  background: #1a1513;
+  border: 2px solid #0d0a09;
+  box-shadow: inset 0 0 0 1px rgba(199, 154, 78, 0.28);
+  border-radius: 7px;
+}
+
+.preset-btn {
+  min-height: 44px;
+  border-radius: 5px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 5px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.preset-btn.active {
+  background: linear-gradient(180deg, #d7c7a9 0%, #b59f79 100%);
+  border-color: #16100d;
+  color: var(--ink-black);
+}
+
+.preset-btn strong { font-size: 13px; font-weight: 800; }
+.preset-btn span { font-size: 10px; color: var(--ink-muted); }
+.preset-btn.active span { color: var(--ink-brown); font-weight: 600; }
+
+.home-actions { display: flex; flex-direction: column; gap: 9px; }
+
+.home-card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.join-box {
+  display: flex;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 7px;
+  background: #1b1614;
+  border: 2px solid #0e0b0a;
+  box-shadow: inset 0 0 0 1px rgba(199, 154, 78, 0.22);
+}
+
+.join-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #110e0d;
+  border: 1.5px solid #4a3c32;
+  border-radius: 5px;
+  color: var(--ink-primary);
+  padding: 7px 9px;
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+
+.join-input:focus { outline: none; border-color: var(--gold-main); }
+
+.home-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+  padding-top: 6px;
+  border-top: 1px solid #2d241f;
+}
+
+#screen-pick,
+#screen-lobby {
+  padding: 12px 14px 14px;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.topbar-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.screen-heading { margin: 0; font-family: var(--font-display); font-size: 17px; color: var(--gold-bright); letter-spacing: 0.04em; }
+.pick-subtitle { margin: 0; font-size: 12px; color: var(--ink-secondary); }
+.hero-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+
+.hero-card {
+  text-align: left;
+  padding: 11px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #27201c 0%, #191412 100%);
+  border: 2px solid #0d0a09;
+  box-shadow: inset 0 0 0 1.5px rgba(199, 154, 78, 0.36), var(--shadow-heavy);
+  color: var(--ink-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hero-card.selected {
+  box-shadow: inset 0 0 0 2px var(--gold-bright), 0 0 18px rgba(242, 207, 131, 0.4);
+}
+
+.hero-card-head { display: flex; align-items: center; gap: 10px; }
+
+.hero-portrait-pick {
+  width: 54px;
+  height: 54px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 2px solid #120d0a;
+  box-shadow: 0 0 0 1.5px var(--gold-main);
+  flex-shrink: 0;
+}
+
+.hero-card-title { min-width: 0; flex: 1 1 auto; }
+.hero-card-title h3 { margin: 0; font-family: var(--font-display); font-size: 16px; color: var(--gold-bright); }
+.hero-card-title p { margin: 2px 0 0; font-size: 11px; color: var(--ink-secondary); }
+.hero-face-strip { display: flex; gap: 5px; flex-wrap: wrap; }
+
+.face-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #d7c7a9;
+  border: 1.5px solid #15100d;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-black);
+}
+
+.hero-def-line { font-size: 11px; color: var(--ink-muted); }
+
+.lobby-panel {
+  padding: 11px;
+  border-radius: 8px;
+  background: #1d1816;
+  border: 2px solid #0d0a09;
+  box-shadow: inset 0 0 0 1px rgba(199, 154, 78, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.net-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: #130f0e;
+  border: 1px solid #4d3e32;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.net-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-muted); }
+.net-dot.online { background: var(--jade-bright); box-shadow: 0 0 8px rgba(73, 226, 149, 0.7); }
+.net-dot.connecting { background: var(--candle-amber); animation: pulseDot 1s infinite; }
+.net-dot.offline { background: var(--blood-bright); }
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.lobby-slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.lobby-slot {
+  padding: 8px;
+  border-radius: 6px;
+  background: #14100f;
+  border: 1.5px solid #3c3129;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.lobby-slot.ready { border-color: var(--gold-main); }
+.lobby-slot-role { font-size: 10px; text-transform: uppercase; color: var(--ink-muted); }
+.lobby-slot-name { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lobby-slot-state { font-size: 11px; color: var(--gold-bright); }
+
+.lobby-token-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: #110e0d;
+  border: 1px solid #44372d;
+}
+.lobby-token-text { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* =================== ARENA — DARK GRIMOIRE (2_dark_grimoire_v2.jpg EXACT PROPORTIONS) =================== */
+#screen-arena {
+  display: none;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+  gap: 6px;
+  padding: 6px 8px 6px;
+}
+
+#screen-arena.active { display: grid; }
+#screen-arena.shake { animation: arenaShake 0.28s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+
+@keyframes arenaShake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-4px, 2px); }
+  40% { transform: translate(4px, -2px); }
+  60% { transform: translate(-3px, -1px); }
+  80% { transform: translate(2px, 2px); }
+}
+
+/* 1. Top Gothic VS Banner (Exact Match to 2_dark_grimoire_v2.jpg) */
+.vs-header {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+  height: 76px;
+  margin-top: 3px;
+  margin-bottom: 5px;
+  overflow: visible;
+}
+
+/* Continuous weathered charcoal bar with top/bottom antique bronze rails */
+.vs-banner-bar {
+  position: absolute;
+  left: 56px;
+  right: 56px;
+  top: 10px;
+  bottom: 10px;
+  z-index: 1;
+  background:
+    repeating-linear-gradient(
+      -35deg,
+      rgba(0, 0, 0, 0.14) 0px,
+      rgba(0, 0, 0, 0.14) 2px,
+      transparent 2px,
+      transparent 8px
+    ),
+    linear-gradient(180deg, #272729 0%, #1d1d20 55%, #151517 100%);
+  box-shadow:
+    inset 0 7px 10px rgba(0, 0, 0, 0.5),
+    inset 0 -7px 10px rgba(0, 0, 0, 0.55),
+    0 5px 14px rgba(0, 0, 0, 0.78);
+}
+
+.vs-banner-bar::before,
+.vs-banner-bar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 5px;
+  border-top: 1.5px solid #0d0908;
+  border-bottom: 1.5px solid #0d0908;
+}
+
+.vs-banner-bar::before {
+  top: 0;
+  background: linear-gradient(180deg, #b38e56 0%, #7d5f35 55%, #553e21 100%);
+}
+
+.vs-banner-bar::after {
+  bottom: 0;
+  background: linear-gradient(180deg, #9d7b48 0%, #6d512d 55%, #48341b 100%);
+}
+
+.player-card {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-width: 0;
+}
+
+.player-card.right {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.portrait-frame {
+  position: relative;
+  z-index: 5;
+  width: 66px;
+  height: 74px;
+  align-self: center;
+  flex-shrink: 0;
+  background: #120e0d;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.85));
+  transition: filter 0.22s ease;
+}
+
+.player-card.active-turn .portrait-frame {
+  filter:
+    drop-shadow(0 0 8px rgba(242, 207, 131, 0.75))
+    drop-shadow(0 4px 8px rgba(0, 0, 0, 0.85));
+}
+
+.portrait-img {
+  position: absolute;
+  inset: 4px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  object-fit: cover;
+  display: block;
+}
+
+.portrait-frame-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.player-info {
+  position: relative;
+  z-index: 4;
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 16px 18px 0 7px;
+}
+
+.player-card.right .player-info {
+  padding: 16px 7px 0 18px;
+  align-items: flex-end;
+}
+
+.player-name {
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: #f0e3c8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1.5px 2px #0b0807;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Steel-beveled crimson HP bar matching 2_dark_grimoire_v2.jpg */
+.hp-bar-track {
+  position: relative;
+  width: 100%;
+  height: 16px;
+  margin-top: 4px;
+  padding: 1.5px;
+  background: linear-gradient(180deg, #98938b 0%, #605c56 50%, #43403c 100%);
+  border: 1.5px solid #0c0908;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.72);
+}
+
+.hp-bar-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #171413;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+
+.hp-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(180deg, #cc3330 0%, #991d1c 58%, #731314 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 190, 175, 0.35);
+  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hp-bar-text {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff6e8;
+  text-shadow: 0 1px 2px #000;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-bottom-meta {
+  position: absolute;
+  left: -3px;
+  right: 12px;
+  bottom: 1px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.player-card.right .player-bottom-meta {
+  left: 12px;
+  right: -3px;
+  flex-direction: row-reverse;
+}
+
+/* Chamfered hanging bronze CP plaque flush against the portrait frame */
+.cp-plaque {
+  display: inline-flex;
+  padding: 2px;
+  background: #0e0a09;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78));
+  flex-shrink: 0;
+}
+
+.cp-plaque-rim {
+  display: inline-flex;
+  padding: 1.5px;
+  background: linear-gradient(180deg, #b89259 0%, #6d502b 100%);
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%);
+}
+
+.cp-plaque-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 15px 2px 9px;
+  background: linear-gradient(180deg, #6d5539 0%, #453421 100%);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
+  font-size: 11.5px;
+  font-weight: 900;
+  line-height: 1.15;
+  color: #f3e4c7;
+  text-shadow: 0 1px 2px #0d0907;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.player-card.right .cp-plaque {
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 10px 100%, 0 50%);
+}
+
+.player-card.right .cp-plaque-rim {
+  clip-path: polygon(9px 0, 100% 0, 100% 100%, 9px 100%, 0 50%);
+}
+
+.player-card.right .cp-plaque-inner {
+  padding: 2px 9px 2px 15px;
+  clip-path: polygon(8px 0, 100% 0, 100% 100%, 8px 100%, 0 50%);
+}
+
+.status-pills {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  font-weight: 800;
+  border: 1px solid #0e0a09;
+  background: #2f2622;
+  color: var(--ink-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.status-pill.bleed { background: #7f1d1d; color: #fecaca; }
+.status-pill.enraged { background: #9a3412; color: #ffedd5; }
+.status-pill.armor { background: #1e3a5f; color: #dbeafe; }
+
+/* Speech Bubble popup when a character triggers an emote! */
+.emote-bubble {
+  position: absolute;
+  top: 100%;
+  margin-top: 6px;
+  z-index: 55;
+  max-width: 185px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #e5d6b8 0%, #c8b28d 100%);
+  border: 2px solid #140f0c;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.8);
+  color: #18120e;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.94);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.emote-bubble.left { left: 6px; }
+.emote-bubble.right { right: 6px; text-align: right; }
+.emote-bubble.visible { opacity: 1; transform: translateY(0) scale(1); }
+
+/* Center Spiked Forged-Iron VS Medallion + Perched Hourglass + Swallowtail Round Ribbon */
+.vs-center {
+  position: relative;
+  z-index: 7;
+  width: 74px;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.vs-hourglass-wrap {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-hourglass-svg {
+  width: 28px;
+  height: 31px;
+  display: block;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.88));
+}
+
+.hourglass-timer {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(18, 13, 11, 0.92);
+  border: 1px solid var(--gold-main);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.3;
+  color: var(--gold-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.hourglass-timer.active { display: inline-flex; }
+.hourglass-timer.urgent { border-color: #f87171; color: #ff6b6b; animation: pulseDot 0.65s infinite; }
+
+.vs-medallion-wrap {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  width: 96px;
+  height: 80px;
+}
+
+.vs-medallion-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.85));
+}
+
+.round-ribbon-wrap {
+  position: absolute;
+  bottom: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  width: 128px;
+  height: 35px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.round-ribbon-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.85));
+}
+
+.round-ribbon-text {
+  position: relative;
+  z-index: 2;
+  margin-top: -6px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: #19110c;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* 2. Candlelit Oak Tavern Board — Full 16:9 frame so ALL 4 candles & iron corners show! */
+.dice-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 196px;
+  max-height: 242px;
+  padding: 12px 16px 12px;
+  border-radius: 6px;
+  background-color: #16100c;
+  background-image: url('../assets/art/arena_tavern.jpg');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 2px solid #0e0a09;
+  box-shadow:
+    inset 0 0 18px rgba(0, 0, 0, 0.48),
+    0 6px 18px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+/* Flickering ambient glows positioned right over all 4 wax candle flames */
+.candle-flicker {
+  position: absolute;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 204, 96, 0.48) 0%, rgba(245, 138, 22, 0.16) 45%, transparent 72%);
+  pointer-events: none;
+  mix-blend-mode: screen;
+  animation: candleBreath 2.3s ease-in-out infinite alternate;
+}
+
+.candle-flicker.tl { top: -4px; left: 11%; animation-delay: 0s; }
+.candle-flicker.tr { top: -4px; right: 11%; animation-delay: -0.7s; }
+.candle-flicker.bl { bottom: 6px; left: 5%; animation-delay: -1.3s; }
+.candle-flicker.br { bottom: 6px; right: 5%; animation-delay: -1.9s; }
+
+@keyframes candleBreath {
+  0% { opacity: 0.55; transform: scale(0.92); }
+  50% { opacity: 0.94; transform: scale(1.08); }
+  100% { opacity: 0.68; transform: scale(0.98); }
+}
+
+.stage-phase-pill {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 2px 10px;
+  border-radius: 4px;
+  background: rgba(16, 12, 10, 0.82);
+  border: 1px solid rgba(199, 154, 78, 0.45);
+  color: var(--gold-bright);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* =============== REAL 3D SPINNING 6-FACE BONE DICE (SPACIOUS 3+2 TAVERN LAYOUT) =============== */
+.dice-row {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px 26px;
+  max-width: 280px;
+  padding-top: 14px;
+}
+
+.die3d-btn {
+  --cube: 52px;
+  --z: 26px;
+  position: relative;
+  width: var(--cube);
+  height: var(--cube);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  perspective: 380px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.die3d-btn:disabled { cursor: default; }
+
+/* Ground shadow on the wooden planks */
+.die3d-shadow {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: -10px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgba(8, 5, 3, 0.82);
+  filter: blur(4px);
+  transition: transform 0.25s ease, background 0.25s ease;
+  pointer-events: none;
+}
+
+.die3d-btn.held .die3d-shadow {
+  background: rgba(245, 166, 35, 0.82);
+  filter: blur(8px);
+  transform: scale(1.28);
+}
+
+.die3d-btn.bouncing .die3d-shadow {
+  animation: shadowJump 0.56s ease-out;
+}
+
+@keyframes shadowJump {
+  0% { transform: scale(1); opacity: 0.8; }
+  38% { transform: scale(0.58); opacity: 0.35; }
+  100% { transform: scale(1); opacity: 0.82; }
+}
+
+.die3d-mover {
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+
+.die3d-btn.bouncing .die3d-mover {
+  animation: dieJump 0.56s cubic-bezier(0.22, 0.84, 0.32, 1.05);
+}
+
+@keyframes dieJump {
+  0% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(-22px) scale(1.14); }
+  78% { transform: translateY(2px) scale(0.96); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+.die3d-cube {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.58s cubic-bezier(0.16, 0.88, 0.26, 1.03);
+}
+
+.die3d-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  border: 2.5px solid #16110e;
+  background:
+    radial-gradient(circle at 30% 25%, #ebe0ca 0%, #cfc0a4 60%, #a59272 100%);
+  box-shadow: inset 0 0 8px rgba(42, 28, 16, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.die3d-btn.held .die3d-face {
+  background:
+    radial-gradient(circle at 30% 25%, #fce29c 0%, #dfb052 60%, #a37224 100%);
+  box-shadow: inset 0 0 10px rgba(96, 48, 8, 0.45);
+}
+
+.die3d-btn.card-target .die3d-face {
+  border-color: #c084fc;
+  box-shadow: inset 0 0 12px rgba(192, 132, 252, 0.7);
+}
+
+.die3d-btn.empty .die3d-face {
+  background: linear-gradient(145deg, #4b3d33, #29201a);
+  color: #8f7e6a;
+}
+
+.die3d-face.f1 { transform: rotateY(0deg) translateZ(var(--z)); }
+.die3d-face.f2 { transform: rotateY(90deg) translateZ(var(--z)); }
+.die3d-face.f3 { transform: rotateY(180deg) translateZ(var(--z)); }
+.die3d-face.f4 { transform: rotateY(-90deg) translateZ(var(--z)); }
+.die3d-face.f5 { transform: rotateX(90deg) translateZ(var(--z)); }
+.die3d-face.f6 { transform: rotateX(-90deg) translateZ(var(--z)); }
+
+.die3d-pip {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #201610;
+  line-height: 1;
+}
+
+.die3d-sym {
+  font-size: 29px;
+  line-height: 1;
+}
+
+/* Inked Iron Chains + Padlock overlay snapped on top when locked! */
+.die3d-chain {
+  position: absolute;
+  inset: -5px;
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1.18);
+  transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.85));
+}
+
+.die3d-chain svg {
+  width: 100%;
+  height: 100%;
+}
+
+.die3d-btn.held .die3d-chain {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Reaction & Card Picker inside Tavern Stage */
+.reaction-bar,
+.card-picker-bar {
+  position: relative;
+  z-index: 6;
+  display: none;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(20, 14, 24, 0.92);
+  border: 1.5px solid #c084fc;
+  color: #f3e8ff;
+  font-size: 11px;
+}
+
+.reaction-bar.visible { display: flex; flex-direction: column; gap: 4px; }
+.reaction-row { display: flex; justify-content: space-between; font-weight: 700; }
+.reaction-track { height: 4px; border-radius: 99px; background: #0d090e; overflow: hidden; }
+.reaction-fill { height: 100%; background: linear-gradient(90deg, #c084fc, #f2cf83); transition: width 0.15s linear; }
+
+.card-picker-bar.visible { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.card-picker-btns { display: flex; gap: 4px; }
+
+/* 3. FULL-WIDTH 6 Weathered Parchment Skill Strips (Compact, 2-Line Typography, Riveted Iron Ends) */
+.skills-panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.skill-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+
+.skill-strip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 46px;
+  padding: 4px 12px 4px 8px;
+  border-radius: 3px;
+  background:
+    radial-gradient(ellipse at 18% 50%, rgba(255, 246, 224, 0.24), transparent 55%),
+    radial-gradient(ellipse at 85% 50%, rgba(74, 48, 24, 0.22), transparent 55%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(56, 38, 18, 0.04) 0px,
+      rgba(56, 38, 18, 0.04) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    linear-gradient(180deg, #dacaa8 0%, #c4af88 52%, #a88f67 100%);
+  border: 2px solid #120d0a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 232, 0.5),
+    inset 0 -2px 4px rgba(42, 28, 14, 0.32),
+    0 3px 6px rgba(0, 0, 0, 0.62);
+  color: var(--ink-black);
+  cursor: pointer;
+  min-width: 0;
+  transition: transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+/* Forged iron corner rivets on right edge */
+.skill-strip::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  background:
+    radial-gradient(circle, #7a7066 45%, #16110e 50%) top center / 4px 4px no-repeat,
+    radial-gradient(circle, #7a7066 45%, #16110e 50%) bottom center / 4px 4px no-repeat;
+  pointer-events: none;
+}
+
+.skill-strip:active { transform: scale(0.99); }
+
+.skill-strip.near-miss {
+  box-shadow:
+    inset 0 0 0 1.5px #a6621c,
+    inset 0 -2px 4px rgba(42, 28, 14, 0.32),
+    0 3px 7px rgba(0, 0, 0, 0.65);
+}
+
+.skill-strip.ready {
+  background: linear-gradient(90deg, #165e41 0%, #24825b 48%, #124832 100%);
+  border: 2px solid #0b2117;
+  box-shadow: inset 0 0 0 1.5px #57e6a0, 0 0 16px rgba(73, 226, 149, 0.52);
+  color: #f3fff8;
+}
+
+.skill-strip.ultimate.ready {
+  background: linear-gradient(90deg, #7f1d1d 0%, #a82424 50%, #5c1313 100%);
+  box-shadow: inset 0 0 0 1.5px #f2cf83, 0 0 18px rgba(242, 207, 131, 0.58);
+  color: #fff6e0;
+}
+
+.skill-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.skill-strip-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  background: radial-gradient(circle at 35% 30%, #593924, #1b1310);
+  border: 2px solid #120d0a;
+  box-shadow: inset 0 0 0 1px rgba(216, 165, 82, 0.55), 0 2px 4px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  flex-shrink: 0;
+}
+
+.skill-strip-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.skill-strip-row1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.skill-strip-row2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ready-chip {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #0b261b;
+  border: 1px solid #57e6a0;
+  color: #7df5b8;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.skill-strip-name {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skill-strip-req {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-brown);
+  white-space: nowrap;
+}
+
+.skill-strip.ready .skill-strip-req {
+  color: #c2f5db;
+}
+
+.skill-strip-eff {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #6e1812;
+  white-space: nowrap;
+}
+
+.skill-strip.ready .skill-strip-eff {
+  color: var(--gold-bright);
+}
+
+.skill-strip-right {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-right: 4px;
+}
+
+.missing-hint {
+  font-size: 10px;
+  font-weight: 800;
+  color: #4a3520;
+  white-space: nowrap;
+}
+
+.missing-hint.warn { color: #8c1a1a; }
+.missing-hint.gold { color: #5c3b09; }
+
+.btn-apply-inline {
+  appearance: none;
+  border: 1.5px solid #0b1f16;
+  box-shadow: inset 0 0 0 1px #8bf5be, 0 2px 6px rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+  background: linear-gradient(180deg, #1d7550 0%, #10452f 100%);
+  color: #f3fff8;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.btn-apply-inline:active { transform: scale(0.95); }
+
+/* 4. Compact Parchment-and-Iron Emote Tab Bar («Чат» = 5 Pictograms Only | «Бой» = Log) */
+.feed-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.feed-tabs {
+  display: flex;
+  gap: 4px;
+  padding-left: 8px;
+}
+
+.feed-tab-btn {
+  appearance: none;
+  border: 2px solid #140f0c;
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  background: #362e29;
+  color: var(--ink-secondary);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 16px;
+  cursor: pointer;
+}
+
+.feed-tab-btn.active {
+  background: linear-gradient(180deg, #dfd0b3 0%, #cbb894 100%);
+  color: var(--ink-black);
+  position: relative;
+  z-index: 2;
+  margin-bottom: -2px;
+  padding-bottom: 5px;
+}
+
+.feed-tab-btn.has-unread {
+  color: var(--gold-bright);
+}
+
+.feed-tray {
+  border-radius: 6px;
+  background: linear-gradient(180deg, #d7c7a9 0%, #bca781 100%);
+  border: 2px solid #140f0c;
+  box-shadow: inset 0 0 0 2px #473f3a, 0 3px 8px rgba(0, 0, 0, 0.65);
+  padding: 6px 8px;
+}
+
+.arena-emotes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.emote-icon-btn {
+  appearance: none;
+  height: 44px;
+  border-radius: 5px;
+  border: 2px solid #16110e;
+  background: linear-gradient(180deg, #e5d8bf 0%, #c4b08c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 238, 0.6), 0 2px 4px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 27px;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.14s ease;
+}
+
+.emote-icon-btn:active {
+  transform: scale(0.93);
+  filter: brightness(1.08);
+}
+
+.arena-feed {
+  display: none;
+  max-height: 76px;
+  overflow-y: auto;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.arena-feed.visible {
+  display: flex;
+}
+
+.feed-line {
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(24, 18, 14, 0.12);
+  border-left: 2.5px solid #59442b;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #1c1510;
+}
+
+.feed-line.ultimate { border-left-color: #991b1b; background: rgba(153, 27, 27, 0.15); }
+.feed-line.fate { border-left-color: #6b21a8; }
+
+/* 5. Pointed Hexagonal Action Button & 3-Icon Iron Bottom Dock */
+.cta-stack {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0;
+  filter: drop-shadow(0 0 12px rgba(217, 78, 36, 0.42)) drop-shadow(0 5px 8px rgba(0, 0, 0, 0.8));
+}
+
+.cta-stack .btn {
+  width: 82%;
+  min-height: 44px;
+  border-radius: 0;
+  clip-path: polygon(16px 0%, calc(100% - 16px) 0%, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0% 50%);
+  padding: 8px 22px;
+}
+
+.cta-stack .btn .ico {
+  font-size: 20px;
+}
+
+.bottom-dock {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  border-top: 2px solid #0c0908;
+  background: linear-gradient(180deg, #2d2825 0%, #191614 100%);
+  margin: 0 -8px -6px;
+}
+
+.dock-btn {
+  appearance: none;
+  border: 0;
+  border-right: 1.5px solid #0e0b0a;
+  background: transparent;
+  color: var(--gold-main);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 800;
+  min-height: 40px;
+  padding: 4px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.dock-btn:last-child { border-right: 0; }
+.dock-btn .ico { font-size: 18px; }
+.dock-btn:active { background: rgba(199, 154, 78, 0.14); }
+.dock-btn.highlight {
+  color: var(--gold-bright);
+  background: rgba(199, 154, 78, 0.2);
+}
+
+/* Status Banners & Spell Cast Banner */
+.spectator-pill,
+.reconnect-banner {
+  position: relative;
+  z-index: 6;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.spectator-pill { justify-content: center; background: rgba(20, 42, 62, 0.9); border: 1px solid #60a5fa; color: #dbeafe; }
+.reconnect-banner { background: rgba(120, 53, 15, 0.9); border: 1px solid var(--gold-bright); color: #fef3c7; }
+.spectator-pill.visible, .reconnect-banner.visible { display: flex; }
+
+.spell-banner {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 38%;
+  transform: translateY(-50%) scale(0.86);
+  z-index: 45;
+  pointer-events: none;
+  opacity: 0;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #271f1b 0%, #14100e 100%);
+  border: 2px solid #0e0a09;
+  box-shadow: inset 0 0 0 1.5px var(--gold-main), 0 12px 32px rgba(0, 0, 0, 0.9);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spell-banner.visible { opacity: 1; transform: translateY(-50%) scale(1); }
+.spell-banner.ultimate {
+  background: linear-gradient(180deg, #5e1515 0%, #240c0c 100%);
+  box-shadow: inset 0 0 0 2px var(--gold-bright), 0 0 28px rgba(217, 54, 54, 0.65);
+}
+
+.spell-banner-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.spell-banner-sub { font-size: 11px; font-weight: 600; color: var(--ink-primary); }
+
+/* =================== MODALS =================== */
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgba(8, 6, 6, 0.84);
+  backdrop-filter: blur(3px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.modal-backdrop.open { display: flex; }
+
+.modal-card {
+  width: 100%;
+  max-width: 396px;
+  max-height: 84dvh;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #27201c 0%, #151110 100%);
+  border: 2.5px solid #0e0a09;
+  box-shadow: inset 0 0 0 1.5px var(--gold-main), 0 18px 42px rgba(0, 0, 0, 0.9);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modal-title { margin: 0; font-family: var(--font-display); font-size: 17px; color: var(--gold-bright); display: flex; align-items: center; gap: 8px; }
+.modal-body { font-size: 12px; color: var(--ink-secondary); line-height: 1.45; display: flex; flex-direction: column; gap: 8px; }
+.book-tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+
+.skill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #1b1614;
+  border: 1.5px solid #3c3129;
+}
+.skill-row.ready { border-color: var(--jade-bright); background: #143628; }
+.skill-row-icon { width: 32px; height: 32px; border-radius: 5px; background: #2c221c; border: 1.5px solid #120d0a; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
+.skill-row-body { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.skill-row-title { font-weight: 800; font-size: 12px; color: var(--ink-primary); }
+.skill-row-sub { font-size: 11px; color: var(--ink-secondary); }
+.skill-row-right { flex-shrink: 0; }
+
+.tactic-card-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  background: #1a1513;
+  border: 1.5px solid #3f332a;
+}
+.tactic-card-item.playable { border-color: var(--gold-main); }
+.tactic-card-info { min-width: 0; flex: 1 1 auto; }
+.tactic-card-info strong { display: block; color: var(--ink-primary); font-size: 12.5px; }
+.tactic-card-info span { display: block; color: var(--ink-secondary); font-size: 11px; margin-top: 2px; }
+
+.stats-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+.stat-box { padding: 8px; border-radius: 5px; background: #151110; border: 1px solid #3d322a; display: flex; flex-direction: column; gap: 2px; }
+.stat-box span { font-size: 10px; color: var(--ink-muted); }
+.stat-box strong { font-size: 12.5px; color: var(--gold-bright); }
+
+@media (max-width: 375px) {
+  .vs-header { height: 68px; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr); }
+  .vs-banner-bar { left: 46px; right: 46px; top: 9px; bottom: 9px; }
+  .portrait-frame { width: 54px; height: 64px; }
+  .player-info { padding: 15px 10px 0 6px; }
+  .player-card.right .player-info { padding: 15px 6px 0 10px; }
+  .player-name { font-size: 11px; }
+  .hp-bar-track { height: 14px; }
+  .hp-bar-text { font-size: 9.5px; }
+  .cp-plaque-inner { font-size: 9.5px; padding: 1px 11px 1px 7px; }
+  .player-card.right .cp-plaque-inner { padding: 1px 7px 1px 11px; }
+  .vs-center { width: 64px; height: 68px; }
+  .vs-medallion-wrap { width: 76px; height: 63px; top: 4px; }
+  .vs-hourglass-svg { width: 20px; height: 23px; }
+  .round-ribbon-wrap { width: 106px; height: 29px; bottom: -9px; }
+  .round-ribbon-text { font-size: 9px; margin-top: -5px; }
+  .die3d-btn { --cube: 46px; --z: 23px; }
+  .die3d-sym { font-size: 24px; }
+  .dice-row { gap: 7px; }
+}

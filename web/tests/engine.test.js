@@ -1,0 +1,358 @@
+/**
+ * Headless unit, smart missing-hint, CP card, determinism, Commit-Reveal,
+ * reconnect, room-codec, online SessionManager E2E, and AI balance tests
+ * for Berserker vs Paladin.
+ */
+
+import { HEROES } from '../js/data/heroes.js';
+import {
+  evaluateDefense,
+  evaluateSkills,
+  matchSkill,
+  rankSkillsForPanel,
+} from '../js/engine/combo-matcher.js';
+import { ACTION_TYPES, PHASES, createAction, getExpectedActor } from '../js/engine/actions.js';
+import { GameEngine, computeStateHash } from '../js/engine/game-engine.js';
+import { createCommitSync, verifyCommitSync } from '../js/engine/commit-reveal.js';
+import { deriveMatchSeedSync } from '../js/engine/rng.js';
+import { decideAiAction } from '../js/engine/ai-bot.js';
+import { TurnTimer } from '../js/engine/clock.js';
+import { createRoomSpec, decodeRoomToken, encodeRoomToken } from '../js/net/room-codec.js';
+import { RoomCrypto } from '../js/net/crypto-room.js';
+import { SessionManager } from '../js/net/session-manager.js';
+
+const results = [];
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg || 'Assertion failed');
+}
+
+function assertEq(actual, expected, msg) {
+  if (actual !== expected) {
+    throw new Error(
+      `${msg || 'Mismatch'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+    );
+  }
+}
+
+async function test(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+  } catch (err) {
+    results.push({ name, ok: false, error: err && err.stack ? err.stack : String(err) });
+  }
+}
+
+export async function runAllTests() {
+  // 1. Combo Matcher & Smart Missing-Dice Hints
+  await test('Combo matcher & smart hints: Berserker & Paladin skills + hints', () => {
+    const b = HEROES.berserker;
+    const sampleDice = [1, 2, 4, 6, 1];
+    const evals = evaluateSkills(b, sampleDice);
+
+    const strike = evals.find((e) => e.skill.id === 'sword_strike');
+    assert(strike.matched, '3 swords match Удар мечом');
+    assertEq(strike.effect.damage, 5, 'Удар мечом deals 5 dmg');
+
+    const fury = evals.find((e) => e.skill.id === 'berserk_fury');
+    assert(!fury.matched, '3 swords do not match 4-sword Ярость берсерка');
+    assertEq(fury.missingHint, 'Ещё 1 Меч', 'Smart hint for Ярость берсерка');
+
+    const straight = evals.find((e) => e.skill.id === 'titan_wrath');
+    assert(!straight.matched, '1,2,4,6,1 does not match 1-2-3-4-5');
+    assertEq(straight.missingHint, 'Нужны 3 и 5', 'Smart hint for Гнев Титана');
+
+    const top3 = rankSkillsForPanel(evals, 3);
+    assertEq(top3[0].skill.id, 'sword_strike', 'Ready skill floats to top');
+
+    const ult = matchSkill(b, b.skills[5], [4, 1, 5, 2, 3]);
+    assert(ult.matched, 'Scrambled 1-2-3-4-5 matches Гнев Титана');
+    assertEq(ult.effect.damage, 12, 'Гнев Титана deals 12 dmg');
+    assert(ult.effect.ignoreArmor, 'Гнев Титана ignores armor');
+
+    const p = HEROES.paladin;
+    const pUlt = matchSkill(p, p.skills[5], [6, 3, 5, 2, 4]);
+    assert(pUlt.matched, 'Scrambled 2-3-4-5-6 matches Кара Небес');
+    assertEq(pUlt.effect.damage, 11, 'Кара Небес deals 11 dmg');
+  });
+
+  // 2. Defense calculator
+  await test('Defense calculator: Berserker 3 dice & Paladin 4 dice', () => {
+    const bDef = evaluateDefense(HEROES.berserker, [1, 4, 6]);
+    assertEq(bDef.counter, 1, 'Berserker sword counter');
+    assertEq(bDef.block, 3, 'Berserker fury(1) + axe(2) block');
+
+    const pDef = evaluateDefense(HEROES.paladin, [1, 4, 5, 6]);
+    assertEq(pDef.counter, 0, 'Paladin counter');
+    assertEq(pDef.block, 4, 'Paladin 2 shields(2) + light(2) block');
+    assertEq(pDef.heal, 1, 'Paladin light heals 1 HP');
+  });
+
+  // 3. Commit-Reveal & Seed derivation
+  await test('Commit-Reveal validates authentic reveal and rejects tampered payload/salt', () => {
+    const c1 = createCommitSync({ heroId: 'berserker' }, 'salt_aaa');
+    assert(verifyCommitSync(c1.hash, { heroId: 'berserker' }, 'salt_aaa'), 'Valid reveal passes');
+    assert(!verifyCommitSync(c1.hash, { heroId: 'paladin' }, 'salt_aaa'), 'Tampered hero fails');
+    assert(!verifyCommitSync(c1.hash, { heroId: 'berserker' }, 'salt_bbb'), 'Tampered salt fails');
+
+    const sA = deriveMatchSeedSync('nonceA', 'nonceB', 'room123');
+    const sB = deriveMatchSeedSync('nonceA', 'nonceB', 'room123');
+    const sC = deriveMatchSeedSync('nonceA', 'nonceX', 'room123');
+    assertEq(sA, sB, 'Seed deterministic');
+    assert(sA !== sC, 'Different nonce -> different seed');
+  });
+
+  // 4. Room codec
+  await test('Room codec: Base64URL <= 512 chars and exact round-trip', () => {
+    const spec = createRoomSpec('blitz');
+    assert(spec.token.length > 0 && spec.token.length <= 512, 'Token length in bounds');
+    assert(/^[A-Za-z0-9_-]+$/.test(spec.token), 'Strict Base64URL');
+
+    const decoded = decodeRoomToken(spec.token);
+    assert(decoded !== null, 'Decoded token valid');
+    assertEq(decoded.roomId, spec.roomId, 'roomId roundtrip');
+    assertEq(decoded.roomKeyHex, spec.roomKeyHex, 'roomKeyHex roundtrip');
+    assertEq(decoded.presetId, 'blitz', 'presetId roundtrip');
+    assertEq(encodeRoomToken(decoded), spec.token, 'Re-encoded identical');
+    assertEq(decodeRoomToken('invalid!token'), null, 'Invalid chars rejected');
+  });
+
+  // 5. TurnTimer
+  await test('TurnTimer counts down and honors grace buffer', () => {
+    const timer = new TurnTimer();
+    timer.start(10, 1000, 2000);
+    assertEq(timer.sample(6000, true).remainingSec, 5, '5s left at +5000ms');
+    assert(timer.sample(11500, false).expired, 'Expired without grace');
+    assert(!timer.sample(11500, true).expired, 'Within grace');
+    assert(timer.sample(13100, true).expired, 'Expired past grace');
+  });
+
+  // 6. Deterministic online replay + mid-match SYNC_STATE reconnect
+  await test('Deterministic online replay: 2 GameEngine instances match stateHash on every seq', () => {
+    const seed = deriveMatchSeedSync('alpha99', 'beta42', 'room-det-test');
+    const engA = new GameEngine({ matchSeed: seed, presetId: 'classic', firstPlayer: 0 });
+    const engB = new GameEngine({ matchSeed: seed, presetId: 'classic', firstPlayer: 0 });
+    assertEq(engA.getStateHash(), engB.getStateHash(), 'Initial stateHash match');
+
+    const actionLog = [];
+    let guard = 0;
+    while (engA.getState().phase !== PHASES.MATCH_END && guard < 450) {
+      guard++;
+      const st = engA.getState();
+      const actor = getExpectedActor(st);
+      const action = decideAiAction(st, actor, actor === 0 ? 'berserker' : 'paladin');
+      assert(action !== null, 'AI produces legal action');
+      const resA = engA.applyAction(action);
+      const resB = engB.applyAction(action);
+      assert(resA.ok && resB.ok, `Action failed: ${resA.reason || resB.reason}`);
+      assertEq(resA.stateHash, resB.stateHash, `stateHash mismatch at seq ${action.seq}`);
+      actionLog.push(action);
+    }
+
+    assertEq(engA.getState().phase, PHASES.MATCH_END, 'Match terminates cleanly');
+
+    const splitIdx = Math.floor(actionLog.length / 2);
+    const engMid = new GameEngine({ matchSeed: seed, presetId: 'classic', firstPlayer: 0 });
+    for (let i = 0; i < splitIdx; i++) assert(engMid.applyAction(actionLog[i]).ok, 'Prefix ok');
+    const snapshot = engMid.exportSnapshot();
+    const engReconnected = new GameEngine({ matchSeed: 1, presetId: 'blitz', firstPlayer: 1 });
+    engReconnected.importSnapshot(snapshot);
+    assertEq(engReconnected.getStateHash(), engMid.getStateHash(), 'Snapshot hash matches');
+    for (let i = splitIdx; i < actionLog.length; i++) {
+      assert(engReconnected.applyAction(actionLog[i]).ok, 'Tail ok');
+    }
+    assertEq(engReconnected.getStateHash(), engA.getStateHash(), 'Reconnected end hash matches');
+  });
+
+  // 7. CP Tactical Card disruption in REACTION_WINDOW
+  await test('Reaction Window: Defender plays shift_die (1 CP) to disrupt attacker Ultimate', () => {
+    const eng = new GameEngine({ matchSeed: 12345, presetId: 'classic', firstPlayer: 0 });
+    eng.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: 'berserker' }));
+    eng.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: 'paladin' }));
+
+    const snap = eng.exportSnapshot();
+    snap.state.dice = [1, 2, 3, 4, 5];
+    snap.state.rollsLeft = 1;
+    snap.stateHash = computeStateHash(snap.state);
+    eng.importSnapshot(snap);
+
+    const sel = eng.applyAction(
+      createAction(3, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'titan_wrath' })
+    );
+    assert(sel.ok, 'Selecting Гнев Титана succeeds');
+    assertEq(eng.getState().phase, PHASES.REACTION_WINDOW, 'Defender has 1 CP -> REACTION_WINDOW');
+
+    const disrupt = eng.applyAction(
+      createAction(4, 1, ACTION_TYPES.PLAY_CARD, { cardId: 'shift_die', dieIndex: 0, delta: 1 })
+    );
+    assert(disrupt.ok, 'Defender shift_die card succeeds');
+    assertEq(eng.getState().phase, PHASES.SKILL_SELECT, 'Disrupted ult returns to SKILL_SELECT');
+    assertEq(eng.getState().players[1].cp, 0, 'Defender spent 1 CP');
+
+    const fallback = eng.applyAction(
+      createAction(5, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'sword_strike' })
+    );
+    assert(fallback.ok, 'Fallback Удар мечом works');
+    assertEq(eng.getState().phase, PHASES.DEFENSE_ROLL, 'Proceeds to DEFENSE_ROLL');
+  });
+
+  // 8. 100-Match AI vs AI Balance & Stability (Berserker vs Paladin)
+  await test('Balance & stability: 100 AI vs AI matches (Berserker vs Paladin)', () => {
+    let berserkerWins = 0;
+    let paladinWins = 0;
+    let draws = 0;
+    let totalTurns = 0;
+
+    for (let m = 0; m < 100; m++) {
+      const firstPlayer = m % 2 === 0 ? 0 : 1;
+      const eng = new GameEngine({
+        matchSeed: (0x51a70001 + m * 7919) >>> 0,
+        presetId: 'classic',
+        firstPlayer,
+      });
+      let steps = 0;
+      while (eng.getState().phase !== PHASES.MATCH_END && steps < 450) {
+        steps++;
+        const st = eng.getState();
+        const actor = getExpectedActor(st);
+        const action = decideAiAction(st, actor, actor === 0 ? 'berserker' : 'paladin');
+        const res = eng.applyAction(action);
+        assert(res.ok, `Sim match ${m} step ${steps} failed: ${res.reason}`);
+      }
+      const end = eng.getState();
+      assertEq(end.phase, PHASES.MATCH_END, `Match ${m} must terminate`);
+      totalTurns += end.turnNumber;
+      if (end.draw) draws++;
+      else if (end.winner === 0) berserkerWins++;
+      else paladinWins++;
+    }
+
+    const avgTurns = (totalTurns / 100).toFixed(1);
+    const report = `Berserker=${berserkerWins}, Paladin=${paladinWins}, Draws=${draws}, AvgTurns=${avgTurns}`;
+    results.push({ name: `  -> Balance stats: ${report}`, ok: true });
+    assert(berserkerWins >= 40 && paladinWins >= 40, `Winrate skewed: ${report}`);
+  });
+
+  // 9. Online SessionManager E2E
+  await test('Online SessionManager E2E: P1 + P2 Commit-Reveal, blind pick, sync, Chat & Spectator', async () => {
+    const bus = [];
+    function makeMockTransport() {
+      const msgCbs = new Set();
+      const statusCbs = new Set();
+      let crypto = null;
+      let roomId = '';
+      const entry = {
+        async deliverRaw(raw) {
+          if (!crypto) return;
+          const env = await crypto.decrypt(raw);
+          if (!env || env.roomId !== roomId) return;
+          for (const cb of msgCbs) cb(env);
+        },
+      };
+      bus.push(entry);
+      return {
+        onMessage: (cb) => { msgCbs.add(cb); return () => msgCbs.delete(cb); },
+        onStatus: (cb) => { statusCbs.add(cb); return () => statusCbs.delete(cb); },
+        async connect(room) {
+          roomId = room.roomId;
+          crypto = new RoomCrypto(room.roomKeyHex);
+          for (const cb of statusCbs) cb({ status: 'online', connectedRelays: 1 });
+        },
+        async send(env) {
+          const raw = await crypto.encrypt(env);
+          setTimeout(() => {
+            for (const peer of bus) peer.deliverRaw(raw);
+          }, 5);
+        },
+        close() {},
+      };
+    }
+
+    const memStore = new Map();
+    const mockSaveStore = {
+      saveMatch: (id, p) => memStore.set(`${id}_${p.localUserId}`, p),
+      loadMatch: (id, uid) => memStore.get(`${id}_${uid}`) || null,
+    };
+
+    const spec = createRoomSpec('classic');
+    let p1Live = false;
+    let p2Live = false;
+    let specLive = false;
+    let p2ChatReceived = null;
+
+    const s1 = new SessionManager({
+      transport: makeMockTransport(),
+      saveStore: mockSaveStore,
+      localUser: { id: 'user_p1', name: 'Dima' },
+      callbacks: { onMatchLive: () => { p1Live = true; } },
+    });
+    const s2 = new SessionManager({
+      transport: makeMockTransport(),
+      saveStore: mockSaveStore,
+      localUser: { id: 'user_p2', name: 'Vlad' },
+      callbacks: {
+        onMatchLive: () => { p2Live = true; },
+        onChatMessage: (m) => { p2ChatReceived = m; },
+      },
+    });
+    const s3 = new SessionManager({
+      transport: makeMockTransport(),
+      saveStore: mockSaveStore,
+      localUser: { id: 'user_spec', name: 'Viewer' },
+      callbacks: { onMatchLive: () => { specLive = true; } },
+    });
+
+    const waitUntil = async (pred, timeoutMs = 2000) => {
+      const start = Date.now();
+      while (!pred()) {
+        if (Date.now() - start > timeoutMs) throw new Error('Timed out waiting for online state');
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+
+    await s1.hostRoom(spec);
+    await s2.joinRoom(spec);
+    await waitUntil(() => s1.matchSeed !== null && s2.matchSeed !== null);
+    assertEq(s1.matchSeed, s2.matchSeed, 'Identical matchSeed');
+
+    await s1.pickHero('berserker');
+    await s2.pickHero('paladin');
+    await waitUntil(() => p1Live && p2Live);
+    assertEq(s1.engine.getStateHash(), s2.engine.getStateHash(), 'Post-pick hash match');
+
+    await s3.joinRoom(spec);
+    await waitUntil(() => s3.role === 'Spectator' && specLive);
+    assertEq(s3.engine.getStateHash(), s1.engine.getStateHash(), 'Spectator synced');
+
+    const active = s1.engine.getState().activePlayer;
+    const roller = active === 0 ? s1 : s2;
+    assert(roller.sendAction(ACTION_TYPES.ROLL_DICE, { held: [false, false, false, false, false] }).ok, 'Roll ok');
+    await waitUntil(
+      () => s1.engine.getState().seq === 3 && s2.engine.getState().seq === 3 && s3.engine.getState().seq === 3
+    );
+    assertEq(s1.engine.getStateHash(), s2.engine.getStateHash(), 'Roll hash P1==P2');
+    assertEq(s1.engine.getStateHash(), s3.engine.getStateHash(), 'Roll hash P1==Spectator');
+
+    s1.sendChat('Удачи!');
+    await waitUntil(() => p2ChatReceived && p2ChatReceived.text === 'Удачи!');
+
+    s1.leaveRoom();
+    s2.leaveRoom();
+    s3.leaveRoom();
+  });
+
+  return results;
+}
+
+if (typeof document !== 'undefined') {
+  runAllTests().then((res) => {
+    const out = document.getElementById('test-output');
+    const failed = res.filter((r) => !r.ok);
+    const lines = res.map((r) => (r.ok ? `PASS: ${r.name}` : `FAIL: ${r.name}\n${r.error}`));
+    lines.push('');
+    lines.push(`Summary: ${res.length - failed.length}/${res.length} passed.`);
+    if (out) out.textContent = lines.join('\n');
+    document.title = failed.length === 0 ? 'TESTS_PASSED' : `TESTS_FAILED_${failed.length}`;
+  });
+}
