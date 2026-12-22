@@ -15,8 +15,7 @@ export const TACTICAL_CARDS = [
     needsDie: true,
     needsDelta: true,
     shortEffect: '±1 к любому кубу',
-    description:
-      'Измените грань любого 1 куба на +1 или -1. Работает в свой ход и в Окне реакции против врага.',
+    description: 'Изменяет грань любого 1 куба на +1 или −1.',
   },
   {
     id: 'reroll_one',
@@ -28,8 +27,7 @@ export const TACTICAL_CARDS = [
     needsDie: true,
     needsDelta: false,
     shortEffect: 'Перебросить 1 куб',
-    description:
-      'Перебрасывает 1 выбранный куб заново. Можно дотянуть свою комбинацию или сломать ульту сопернику.',
+    description: 'Перебрасывает 1 выбранный куб заново — для добора комбо или срыва атаки врага.',
   },
   {
     id: 'set_six',
@@ -41,8 +39,7 @@ export const TACTICAL_CARDS = [
     needsDie: true,
     needsDelta: false,
     shortEffect: 'Повернуть куб на 6',
-    description:
-      'Поворачивает любой 1 ваш куб на грань 6 (Топор или Свет). Только в свой ход.',
+    description: 'Поворачивает любой 1 ваш куб на грань 6 (Топор или Свет).',
   },
   {
     id: 'aegis_ward',
@@ -54,8 +51,7 @@ export const TACTICAL_CARDS = [
     needsDie: false,
     needsDelta: false,
     shortEffect: 'Даёт Броню (-50% ур.)',
-    description:
-      'Мгновенно накладывает Броню (-50% урона от следующей атаки). Можно сыграть в ответ на атаку врага!',
+    description: 'Мгновенно даёт Броню (−50% урона от следующей атаки).',
   },
 ];
 

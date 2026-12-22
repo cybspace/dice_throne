@@ -21,13 +21,6 @@ const FACE_ANGLES = {
   6: { x: 72, y: 18 },
 };
 
-function formatClock(sec) {
-  const s = Math.max(0, sec | 0);
-  const m = Math.floor(s / 60);
-  const rem = String(s % 60).padStart(2, '0');
-  return `${m}:${rem}`;
-}
-
 export class SceneRenderer {
   constructor(callbacks) {
     this.cb = callbacks;
@@ -35,6 +28,7 @@ export class SceneRenderer {
     this.remotePreviewHeld = [false, false, false, false, false];
     this.activeCardId = null;
     this.activeCardDieIndex = null;
+    this._lastDiceValues = [];
     this.emoteBarOpen = false;
 
     // Persistent 3D dice state for smooth multi-axis rolling
@@ -186,6 +180,22 @@ export class SceneRenderer {
     }, 2800);
   }
 
+  /** Lightweight timer-only tick update (avoids full DOM re-renders 4x/sec). */
+  updateTimer(timerSample, inReaction = false) {
+    const timerActive = Boolean(timerSample && timerSample.active);
+    const timerSec = timerActive ? Math.max(0, timerSample.remainingSec | 0) : 0;
+    if (this.els.timer) {
+      this.els.timer.classList.toggle('active', timerActive);
+      this.els.timer.classList.toggle('urgent', Boolean(timerActive && timerSec <= 8));
+      this.els.timer.textContent = timerActive ? String(timerSec) : '';
+    }
+    if (inReaction && this.els.reactionTimerText && this.els.reactionFill) {
+      const pct = timerActive ? Math.round(timerSample.ratio * 100) : 0;
+      this.els.reactionTimerText.textContent = `${timerSec}с`;
+      this.els.reactionFill.style.width = `${pct}%`;
+    }
+  }
+
   render(ctx) {
     const {
       state,
@@ -236,11 +246,7 @@ export class SceneRenderer {
     });
 
     this.els.roundLabel.textContent = `РАУНД ${state.roundNumber || 1}`;
-    const timerActive = Boolean(timerSample && timerSample.active);
-    const timerSec = timerActive ? timerSample.remainingSec : 0;
-    this.els.timer.classList.toggle('active', timerActive);
-    this.els.timer.classList.toggle('urgent', Boolean(timerActive && timerSec <= 8));
-    this.els.timer.textContent = timerActive ? formatClock(timerSec) : '';
+    this.updateTimer(timerSample, false);
 
     // 2. Candlelit Oak Tavern Board + Real 3D Spinning Bone Dice
     const activeHero = getHeroById(state.players[state.activePlayer].heroId);
@@ -417,6 +423,21 @@ export class SceneRenderer {
           return;
         }
         if (this._canPickCardDieNow) {
+          const card = getCardById(this.activeCardId);
+          const val = this._lastDiceValues[idx];
+          if (card && card.id === 'reroll_one') {
+            const cid = this.activeCardId;
+            this.cancelCardTargeting();
+            this.cb.onPlayCard(cid, idx, undefined);
+            return;
+          }
+          if (card && card.id === 'shift_die' && (val === 1 || val === 6)) {
+            const cid = this.activeCardId;
+            const delta = val === 1 ? 1 : -1;
+            this.cancelCardTargeting();
+            this.cb.onPlayCard(cid, idx, delta);
+            return;
+          }
           this.activeCardDieIndex = idx;
           this.cb.onRequestRender();
         } else if (this._canToggleHoldNow) {
@@ -525,12 +546,16 @@ export class SceneRenderer {
       Boolean(this.activeCardId) &&
       canAct &&
       state.dice.length === 5;
+    this._lastDiceValues = hasRolled ? displayDice.slice() : [];
+
+    const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
+    const showPicker = Boolean(activeCard && this._canPickCardDieNow);
 
     this._ensureDice3dNodes(displayHero, dieCount);
     this.els.diceRow.classList.toggle('defense-row', dieCount <= 4);
     this.els.diceRow.classList.toggle(
       'has-sub-info',
-      Boolean(showCard || showDefenseResult || (isDefensePhase && state.pendingSkill))
+      Boolean(showCard || showDefenseResult || showPicker || (isDefensePhase && state.pendingSkill))
     );
 
     const heldArr =
@@ -547,11 +572,13 @@ export class SceneRenderer {
         Boolean(heldArr[idx]) &&
         state.phase === PHASES.OFFENSE_ROLL;
       const isCardTarget = this._canPickCardDieNow && this.activeCardDieIndex === idx;
+      const isCardPickable = showPicker && this.activeCardDieIndex === null;
       const isCardAffected = showCard && cardShowcase.dieIndex === idx;
 
       btn.disabled = !this._canToggleHoldNow && !this._canPickCardDieNow && !this._showcaseActiveNow;
       btn.classList.toggle('empty', !hasRolled);
       btn.classList.toggle('held', isHeld);
+      btn.classList.toggle('card-pickable', isCardPickable);
       btn.classList.toggle('card-target', isCardTarget);
       btn.classList.toggle('card-affected', isCardAffected);
       btn.classList.toggle('defense-die', showDefenseResult || (isDefensePhase && !showCard));
@@ -612,18 +639,17 @@ export class SceneRenderer {
     }
 
     // Inline card picker bar
-    const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
-    const showPicker = Boolean(activeCard && this._canPickCardDieNow);
     this.els.cardPickerBar.classList.toggle('visible', showPicker);
     if (showPicker) {
+      const iconHtml = svgIcon(activeCard.icon);
       if (this.activeCardDieIndex === null) {
-        this.els.cardPickerLabel.textContent = `«${activeCard.name}»: тапните по кубу`;
+        this.els.cardPickerLabel.innerHTML = `${iconHtml}<span><strong>${activeCard.name}</strong> — выберите куб</span>`;
         this.els.btnCardMinus.style.display = 'none';
         this.els.btnCardPlus.style.display = 'none';
         this.els.btnCardConfirm.style.display = 'none';
       } else {
         const val = state.dice[this.activeCardDieIndex];
-        this.els.cardPickerLabel.textContent = `Куб #${this.activeCardDieIndex + 1} (${val}):`;
+        this.els.cardPickerLabel.innerHTML = `${iconHtml}<span><strong>${activeCard.name}</strong> · куб #${this.activeCardDieIndex + 1} (${val})</span>`;
         if (activeCard.needsDelta) {
           this.els.btnCardMinus.style.display = 'inline-flex';
           this.els.btnCardPlus.style.display = 'inline-flex';

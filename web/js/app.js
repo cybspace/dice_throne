@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.8';
+const APP_VERSION = 'v0.5.11';
 
 class DiceThroneApp {
   constructor() {
@@ -1040,19 +1040,16 @@ class DiceThroneApp {
     if (state.phase === PHASES.MATCH_END || state.phase === PHASES.HERO_PICK) return;
 
     const preset = getPresetById(state.presetId);
-    const shouldRun =
-      this.mode === 'online' || state.phase === PHASES.REACTION_WINDOW;
-    if (!shouldRun) {
-      this.turnTimer.stop();
-      return;
-    }
-
     const sec =
       state.phase === PHASES.REACTION_WINDOW
         ? preset.reactionSeconds
         : preset.turnSeconds;
     this.turnTimer.start(sec, Date.now(), this.mode === 'online' ? 1800 : 200);
     this.lastTickSec = sec;
+    this.renderer.updateTimer(
+      this.turnTimer.sample(Date.now(), false),
+      state.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase
+    );
 
     this.clockInterval = setInterval(() => {
       if (!this.engine) return;
@@ -1077,10 +1074,17 @@ class DiceThroneApp {
       if (sample.expired && !this.turnTimer.firedTimeout) {
         this.turnTimer.firedTimeout = true;
         if (isLocalTurn) {
+          this.renderer.cancelCardTargeting();
+          this.inspector.close();
           this.dispatchPlayerAction(ACTION_TYPES.TIMEOUT_AUTO, {});
+          return;
         }
       }
-      this.renderArena();
+
+      const displaySample = this.turnTimer.sample(Date.now(), false);
+      const inReaction =
+        cur.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase;
+      this.renderer.updateTimer(displaySample, inReaction);
     }, 250);
   }
 

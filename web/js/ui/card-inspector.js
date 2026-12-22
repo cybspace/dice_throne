@@ -141,7 +141,7 @@ export class CardInspector {
     const isReaction =
       state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx;
 
-    this.titleEl.innerHTML = `${svgIcon('ui-cards')}<span>Тактические карты (${player.cp} CP)</span>`;
+    this.titleEl.innerHTML = `${svgIcon('ui-cards')}<span class="modal-title-text">Тактические карты</span><span class="modal-cp-pill">${player.cp}/${player.maxCp} CP</span>`;
 
     const items = TACTICAL_CARDS.map((card) => {
       const left = player.cardCharges ? player.cardCharges[card.id] || 0 : 0;
@@ -150,28 +150,48 @@ export class CardInspector {
         (isOffense && (card.timing === 'offense' || card.timing === 'both')) ||
         (isReaction && (card.timing === 'reaction' || card.timing === 'both'));
       const diceOk = !card.needsDie || state.dice.length === 5;
-      const playable = !spent && canAct && timingOk && diceOk && player.cp >= card.cost;
+      const enoughCp = player.cp >= card.cost;
+      const playable = !spent && canAct && timingOk && diceOk && enoughCp;
+
+      const timingLabel =
+        card.timing === 'offense'
+          ? 'Только свой ход'
+          : card.timing === 'reaction'
+            ? 'Только реакция'
+            : 'Свой ход и реакция';
+
+      let btnLabel = 'Играть';
+      if (spent) btnLabel = 'Нет зарядов';
+      else if (!canAct) btnLabel = 'Чужой ход';
+      else if (lockedAfterReaction) btnLabel = 'Заблокировано';
+      else if (!timingOk) btnLabel = isReaction ? 'Не в реакцию' : 'Не сейчас';
+      else if (!enoughCp) btnLabel = `Нужно ${card.cost} CP`;
+      else if (!diceOk) btnLabel = 'Сначала бросок';
 
       return `
         <div class="tactic-card-item ${playable ? 'playable' : ''} ${spent ? 'spent' : ''}">
-          <div class="skill-row-icon">${svgIcon(card.icon)}</div>
-          <div class="tactic-card-info">
-            <strong class="tactic-card-head">
-              <span>${card.name} · <span style="color:var(--gold-bright)">${card.cost} CP</span></span>
-              <span class="card-charges-pill ${spent ? 'empty' : ''}">${left}/${card.charges}</span>
-            </strong>
-            <span>${card.description}</span>
+          <div class="tactic-card-top">
+            <div class="tactic-card-ico">${svgIcon(card.icon)}</div>
+            <div class="tactic-card-title">${escapeHtml(card.name)}</div>
+            <div class="tactic-card-badges">
+              <span class="card-cost-pill ${enoughCp ? '' : 'lack'}">${card.cost} CP</span>
+              <span class="card-charges-pill ${spent ? 'empty' : ''}" title="Осталось зарядов на дуэль">${left}/${card.charges}</span>
+            </div>
           </div>
-          <button type="button" class="btn btn-sm ${playable ? 'btn-amber' : 'btn-ghost'}" data-play-card="${card.id}" ${playable ? '' : 'disabled'}>${spent ? 'Пусто' : 'Играть'}</button>
+          <p class="tactic-card-desc">${escapeHtml(card.description)}</p>
+          <div class="tactic-card-foot">
+            <span class="card-timing-tag ${card.timing}">${timingLabel}</span>
+            <button type="button" class="btn btn-sm tactic-card-btn ${playable ? 'btn-amber' : 'btn-ghost'}" data-play-card="${card.id}" ${playable ? '' : 'disabled'}>${btnLabel}</button>
+          </div>
         </div>
       `;
     }).join('');
 
     const leadNote = lockedAfterReaction
-      ? '<p style="margin:0;color:#fbbf24"><strong>После реакции соперника кубы зафиксированы</strong> — менять их картами CP в этот ход уже нельзя. Выберите доступное умение.</p>'
-      : '<p style="margin:0">Карты расходуются за дуэль (счётчик оставшихся зарядов справа). CP (+1 в начале хода) тратятся на розыгрыш в свой ход или в Окне реакции.</p>';
+      ? '<div class="cards-lead-note warn"><strong>Кубы зафиксированы после реакции врага</strong> — менять их картами в этот ход уже нельзя.</div>'
+      : '<div class="cards-lead-note">Заряды на дуэль · <strong>+1 CP</strong> в начале хода (до 5 CP).</div>';
 
-    this.bodyEl.innerHTML = `${leadNote}${items}`;
+    this.bodyEl.innerHTML = `${leadNote}<div class="tactic-cards-list">${items}</div>`;
 
     this.bodyEl.querySelectorAll('[data-play-card]').forEach((btn) => {
       btn.addEventListener('click', () => {
