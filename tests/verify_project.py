@@ -54,6 +54,32 @@ def check_versions() -> None:
     if f'id="home-version">{ver}<' not in html:
         fail(f"web/index.html #home-version does not match {ver}")
 
+    # Verify <script type="importmap"> covers every web/js/**/*.js with ?v=<ver_num>
+    im_match = re.search(
+        r'<script\s+type=["\']importmap["\']\s*>(.*?)</script>', html, re.S
+    )
+    if not im_match:
+        fail('web/index.html missing <script type="importmap"> for atomic ESM versioning')
+    else:
+        try:
+            im_data = json.loads(im_match.group(1))
+            imports = im_data.get("imports", {})
+        except Exception as exc:
+            fail(f"Invalid JSON in <script type='importmap'>: {exc}")
+            imports = {}
+        expected_js = sorted(
+            "./" + f.relative_to(WEB).as_posix() for f in (WEB / "js").rglob("*.js")
+        )
+        for rel_js in expected_js:
+            expected_target = f"{rel_js}?v={ver_num}"
+            if imports.get(rel_js) != expected_target:
+                fail(
+                    f"importmap mismatch for {rel_js}: expected {expected_target!r}, got {imports.get(rel_js)!r}"
+                )
+        extra_keys = set(imports.keys()) - set(expected_js)
+        for extra in sorted(extra_keys):
+            fail(f"importmap has stale/unknown entry: {extra}")
+
     sw_text = (WEB / "sw.js").read_text(encoding="utf-8")
     for cache_var, prefix in (("CACHE_NAME", "dtl-code-"), ("ASSETS_CACHE_NAME", "dtl-assets-")):
         if f"{cache_var} = '{prefix}{ver}'" not in sw_text and f'{cache_var} = "{prefix}{ver}"' not in sw_text:
@@ -101,6 +127,13 @@ def check_sw() -> None:
 
     if "req.mode === 'navigate'" not in sw_text or "./index.html" not in sw_text:
         fail("sw.js must map navigate requests to ./index.html")
+
+    sw_code_only = re.sub(r"/\*.*?\*/", "", sw_text, flags=re.S)
+    sw_code_only = re.sub(r"//.*", "", sw_code_only)
+    if "cache.addAll(" in sw_code_only:
+        fail("sw.js must NOT use bare cache.addAll() (reads stale WebView HTTP cache); fetch with _swv + cache: 'no-store'")
+    if "cache: 'no-store'" not in sw_code_only and 'cache: "no-store"' not in sw_code_only:
+        fail("sw.js must bypass WebView HTTP cache via { cache: 'no-store' }")
 
     m = re.search(r"PRECACHE_ASSETS\s*=\s*\[(.*?)\];", sw_text, re.S)
     if not m:

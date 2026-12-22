@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.11';
+const APP_VERSION = 'v0.5.12';
 
 class DiceThroneApp {
   constructor() {
@@ -169,6 +169,7 @@ class DiceThroneApp {
   }
 
   async init() {
+    this._stripRefreshParamFromUrl();
     await this.assets.init();
 
     const unlockOnce = () => {
@@ -338,6 +339,19 @@ class DiceThroneApp {
     });
 
     this.els.btnUpdateReload.addEventListener('click', () => this.forceHardRefresh());
+  }
+
+  /** Remove temporary `?_r=...` cache-bust param after hard refresh so URL stays clean for sharing. */
+  _stripRefreshParamFromUrl() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('_r')) {
+        url.searchParams.delete('_r');
+        window.history.replaceState(null, '', url.toString());
+      }
+    } catch {
+      // ignore history errors in restricted WebViews
+    }
   }
 
   /** Clear SW caches + unregister stale SW + reload with cache-busting query param (works in Telegram WebView). */
@@ -1046,10 +1060,12 @@ class DiceThroneApp {
         : preset.turnSeconds;
     this.turnTimer.start(sec, Date.now(), this.mode === 'online' ? 1800 : 200);
     this.lastTickSec = sec;
-    this.renderer.updateTimer(
-      this.turnTimer.sample(Date.now(), false),
-      state.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase
-    );
+    if (typeof this.renderer.updateTimer === 'function') {
+      this.renderer.updateTimer(
+        this.turnTimer.sample(Date.now(), false),
+        state.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase
+      );
+    }
 
     this.clockInterval = setInterval(() => {
       if (!this.engine) return;
@@ -1084,7 +1100,11 @@ class DiceThroneApp {
       const displaySample = this.turnTimer.sample(Date.now(), false);
       const inReaction =
         cur.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase;
-      this.renderer.updateTimer(displaySample, inReaction);
+      if (typeof this.renderer.updateTimer === 'function') {
+        this.renderer.updateTimer(displaySample, inReaction);
+      } else {
+        this.renderArena();
+      }
     }, 250);
   }
 
@@ -1188,13 +1208,15 @@ class DiceThroneApp {
 
   _registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker
       .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (this.reloadingSw) return;
+      // Only reload when upgrading from an older SW controller, not on initial claim after hard refresh
+      if (!hadController || this.reloadingSw) return;
       const inLiveDuel =
         this.mode === 'online' &&
         this.engine &&

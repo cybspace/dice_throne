@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы над проектом
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.5.11`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.5.12`
 
 ---
 
@@ -48,7 +48,10 @@
 
 1. **Zero-Build и headless-чистота:** не вводить сборщики; соблюдать полную изоляцию `web/js/engine/` от браузерных/сетевых API и `Math.random` (контракт — в [ARCHITECTURE.md §3](./ARCHITECTURE.md)).
 2. **Ленивый Telegram SDK:** запрещено добавлять синхронный `<script src="https://telegram.org/js/telegram-web-app.js">` в `web/index.html`.
-3. **Синхронное версионирование и кэш SW:** при **любой** правке кода в `web/` синхронно поднимать версию в `web/js/app.js` (`APP_VERSION`), `web/index.html` (`?v=` у CSS/JS и `#home-version`), `web/sw.js` (`CACHE_NAME`, `ASSETS_CACHE_NAME`) и в шапках всех 4 документов (`GEMINI.md`, `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`) — сверяется автоматически в `tests/verify_project.py`; каждый новый файл в `web/` добавлять в `PRECACHE_ASSETS`; сохранять `{ ignoreSearch: true }`, `forceHardRefresh()` и бюджет preload-ассетов `≤ 500 КБ`.
+3. **Атомарное версионирование ESM и кэш SW (критично для Telegram WebView):**
+   - При **любой** правке кода в `web/` синхронно поднимать версию в `web/js/app.js` (`APP_VERSION`), `web/index.html` (`?v=` у CSS/JS, `#home-version` и **все записи в `<script type="importmap">`**), `web/sw.js` (`CACHE_NAME`, `ASSETS_CACHE_NAME`) и в шапках всех 4 документов (`GEMINI.md`, `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`) — сверяется автоматически в `tests/verify_project.py`.
+   - **Защита от Split-Brain ES Modules:** `?v=` только на `app.js` недостаточно — без `<script type="importmap">` в `web/index.html` Telegram WebView может смешать новый `app.js` со старыми вложенными модулями (`scene-renderer.js` и др.) из HTTP-кэша, что вызывает `TypeError` (например, некликабельный выбор героя). Каждый новый файл в `web/js/` обязан попадать и в `importmap`, и в `PRECACHE_ASSETS`.
+   - **Запрет голого `cache.addAll()` в `web/sw.js`:** `cache.addAll()` читает из HTTP-кэша WebView (`max-age=600` GitHub Pages) и отравляет новый `CACHE_NAME` старым `index.html` (версия «откатывается» при перезаходе). Precache и `navigate` в `sw.js` обязаны обходить HTTP-кэш через `?_swv=...` + `{ cache: 'no-store' }`, сохранять `{ ignoreSearch: true }`, `forceHardRefresh()`, очистку `?_r` из URL и проверку `hadController` перед `reload()` на `controllerchange`. Бюджет preload-ассетов `≤ 500 КБ`.
 4. **Градиенты в `web/assets/icons/sprite.svg`:** не вешать `style="display:none"` на корневой `<svg>` (держать `width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden"`) и объявлять все `<linearGradient>` / `<radialGradient>` в верхнеуровневом `<defs>`, а не внутри `<symbol>` — иначе Chrome/Safari/WebView не рисуют `url(#...)` в `<use>`.
 5. **Критичные инварианты онлайна:** не ломать per-tab `clientId` в `sessionStorage` (`save-store.js`), защиту от отката `incomingSeq < currentSeq` (`session-manager.js`) и приоритет реле на порту `443` (`transport-wss.js`).
 6. **Локальная отладка на Windows:**

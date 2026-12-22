@@ -1,13 +1,16 @@
 /**
  * Service Worker for Dice Throne Lite (TMA + Offline PWA).
- * - Navigation always maps to `./index.html` (ignores `?startapp=` query params).
- * - App code uses Network-First with `{ cache: 'reload' }` and 4500ms timeout.
+ * - Atomic versioned precache: NEVER uses bare cache.addAll() (which reads stale WebView HTTP cache).
+ *   Every precache fetch appends `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` and stores under clean path.
+ * - Navigation always fetches fresh `./index.html?_swv=<timestamp>` with `{ cache: 'no-store' }`
+ *   (updates both `./` and `./index.html` in CACHE_NAME) with offline fallback to CACHE_NAME.
+ * - App code uses Network-First with `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` and 4500ms timeout.
  * - Art/assets use Cache-First in a separate versioned cache.
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.5.11';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.5.11';
+const CACHE_NAME = 'dtl-code-v0.5.12';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.5.12';
 const NETWORK_TIMEOUT_MS = 4500;
 
 const PRECACHE_ASSETS = [
@@ -49,13 +52,47 @@ const PRECACHE_ASSETS = [
   './js/storage/save-store.js',
 ];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
-      .then(() => self.skipWaiting())
+function buildBustedUrl(inputUrl, tag) {
+  const u = new URL(inputUrl, self.location.href);
+  u.searchParams.set('_swv', tag);
+  return u.toString();
+}
+
+function cleanCacheKey(inputUrl) {
+  const u = new URL(inputUrl, self.location.href);
+  return `${u.origin}${u.pathname}`;
+}
+
+function fetchFreshWithTimeout(inputUrl, timeoutMs, tag) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('SW_TIMEOUT')), timeoutMs);
+    fetch(buildBustedUrl(inputUrl, tag), { cache: 'no-store' })
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+async function precacheFreshAssets() {
+  const cache = await caches.open(CACHE_NAME);
+  await Promise.all(
+    PRECACHE_ASSETS.map(async (assetPath) => {
+      const res = await fetch(buildBustedUrl(assetPath, CACHE_NAME), { cache: 'no-store' });
+      if (!res || !res.ok) {
+        throw new Error(`SW precache failed for ${assetPath}: ${res ? res.status : 'network'}`);
+      }
+      await cache.put(assetPath, res);
+    })
   );
+}
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(precacheFreshAssets().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -73,21 +110,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-function fetchWithTimeout(request, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('SW_TIMEOUT')), timeoutMs);
-    fetch(request, { cache: 'reload' })
-      .then((res) => {
-        clearTimeout(timer);
-        resolve(res);
-      })
-      .catch((err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-  });
-}
-
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -99,11 +121,15 @@ self.addEventListener('fetch', (event) => {
   // Navigation requests always map to ./index.html (ignore ?startapp=... query params)
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetchWithTimeout('./index.html', NETWORK_TIMEOUT_MS)
+      fetchFreshWithTimeout('./index.html', NETWORK_TIMEOUT_MS, String(Date.now()))
         .then((res) => {
           if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy));
+            const copy1 = res.clone();
+            const copy2 = res.clone();
+            caches.open(CACHE_NAME).then((c) => {
+              c.put('./index.html', copy1);
+              c.put('./', copy2);
+            });
           }
           return res;
         })
@@ -116,26 +142,29 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.includes('/assets/art/') || url.pathname.includes('/assets/audio/')) {
     event.respondWith(
       caches.open(ASSETS_CACHE_NAME).then((cache) =>
-        cache.match(req).then(
-          (cached) =>
-            cached ||
-            fetch(req).then((res) => {
-              if (res && res.ok) cache.put(req, res.clone());
-              return res;
-            })
-        )
+        cache.match(req, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          return caches.match(req, { ignoreSearch: true }).then(
+            (fromCode) =>
+              fromCode ||
+              fetch(req).then((res) => {
+                if (res && res.ok) cache.put(cleanCacheKey(req.url), res.clone());
+                return res;
+              })
+          );
+        })
       )
     );
     return;
   }
 
-  // App code & core assets: Network-First with timeout
+  // App code & core assets: Network-First bypassing WebView HTTP cache, stored under clean key
   event.respondWith(
-    fetchWithTimeout(req, NETWORK_TIMEOUT_MS)
+    fetchFreshWithTimeout(req.url, NETWORK_TIMEOUT_MS, CACHE_NAME)
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          caches.open(CACHE_NAME).then((c) => c.put(cleanCacheKey(req.url), copy));
         }
         return res;
       })

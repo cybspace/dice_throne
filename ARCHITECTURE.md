@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.5.11` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.5.12` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -92,18 +92,20 @@ web/js/
 ## 6. Telegram Bridge, PWA / Service Worker и CI/CD
 
 - **Telegram Bridge (`web/js/platform/telegram.js`):** асинхронная загрузка `telegram-web-app.js` с таймаутом `3500 мс` только при признаках WebView; обработка `safe-area`, `HapticFeedback`, `BackButton`, `start_param` / `?startapp=`, `deactivated`/`activated`.
-- **Service Worker (`web/sw.js`):**
+- **Service Worker (`web/sw.js`) и атомарная загрузка ES-модулей (`web/index.html`):**
+  - **Import Map (`<script type="importmap">` в `web/index.html`):** мапит все 25 модулей `web/js/**/*.js` на `?v=<APP_VERSION>`, исключая Split-Brain загрузку нового `app.js` со старыми вложенными модулями из HTTP-кэша Telegram WebView.
   - Раздельные версионируемые кэши `dtl-code-<APP_VERSION>` (35 precached путей) и `dtl-assets-<APP_VERSION>`.
-  - Навигация (`req.mode === 'navigate'`) всегда маппится на `./index.html` (игнорируя `?startapp=`).
-  - Код: `Network-First` (`{ cache: 'reload' }`, таймаут `4500 мс`) + офлайн fallback `caches.match(req, { ignoreSearch: true })`. Арт/аудио: `Cache-First`. Cross-origin и WSS — строгий bypass.
-  - `forceHardRefresh()` (`app.js`, кнопки `#btn-home-refresh`, `#btn-menu-refresh`, `#btn-update-reload`): очищает `caches`, разрегистрирует SW и перезагружает страницу с `&_r=<timestamp>` для пробития кэша Telegram WebView.
+  - **Без `cache.addAll()`:** `install` скачивает каждый файл через `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` и кладёт под чистым ключом, гарантируя атомарный свежий снапшот в обход HTTP-кэша WebView/CDN.
+  - Навигация (`req.mode === 'navigate'`) всегда качает свежий `./index.html?_swv=<timestamp>` с `{ cache: 'no-store' }` (обновляя ключи `./index.html` и `./`), с офлайн fallback на `CACHE_NAME`.
+  - Код: `Network-First` с `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` (таймаут `4500 мс`) + офлайн fallback `caches.match(req, { ignoreSearch: true })`. Арт/аудио: `Cache-First`. Cross-origin и WSS — строгий bypass.
+  - `forceHardRefresh()` (`app.js`, кнопки `#btn-home-refresh`, `#btn-menu-refresh`, `#btn-update-reload`): очищает `caches`, разрегистрирует SW и перезагружает страницу с `?_r=<timestamp>`; при старте `_stripRefreshParamFromUrl()` убирает `?_r` из адресной строки; `controllerchange` делает `reload()` только при обновлении со старого контроллера (`hadController === true`).
 - **CI/CD (`.github/workflows/deploy-pages.yml`):** 2-job pipeline на пуш в `main` — `build` (`verify_project.py` → `configure-pages@v5` → `upload-pages-artifact@v5` из `web/`) → `deploy` (`deploy-pages@v5`).
 
 ---
 
 ## 7. Верификация и автотесты
 
-- **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html`, `sw.js` и шапки всех 4 `.md`-документов), `manifest.webmanifest`, `sw.js` (`PRECACHE_ASSETS` покрывает все `.js`/`.css`), бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/`, локальный HTTP 200 smoke-test всех файлов в `web/`.
+- **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html` + `importmap` для всех `web/js/**/*.js`, `sw.js` и шапки всех 4 `.md`-документов), запрета `cache.addAll()` и требования `cache: 'no-store'` в `sw.js`, `manifest.webmanifest`, `PRECACHE_ASSETS`, бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/`, локальный HTTP 200 smoke-test всех файлов в `web/`.
 - **`web/test.html` + `web/tests/engine.test.js` (10/10 тестов):**
   1. Комбо-матчер и умные подсказки (`missingHint`).
   2. Калькулятор защиты (3 куба Берсерка, 4 куба Паладина).
