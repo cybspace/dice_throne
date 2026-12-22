@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.5';
+const APP_VERSION = 'v0.5.6';
 
 class DiceThroneApp {
   constructor() {
@@ -86,6 +86,7 @@ class DiceThroneApp {
       btnJoinToken: document.getElementById('btn-join-token'),
       homeStats: document.getElementById('home-stats'),
       homeVersion: document.getElementById('home-version'),
+      btnHomeRefresh: document.getElementById('btn-home-refresh'),
       btnPickBack: document.getElementById('btn-pick-back'),
       pickTitle: document.getElementById('pick-title'),
       pickSubtitle: document.getElementById('pick-subtitle'),
@@ -94,6 +95,7 @@ class DiceThroneApp {
       modalMenu: document.getElementById('modal-menu'),
       btnMenuTutorial: document.getElementById('btn-menu-tutorial'),
       btnMenuSound: document.getElementById('btn-menu-sound'),
+      btnMenuRefresh: document.getElementById('btn-menu-refresh'),
       btnMenuResign: document.getElementById('btn-menu-resign'),
       btnMenuHome: document.getElementById('btn-menu-home'),
       btnMenuClose: document.getElementById('btn-menu-close'),
@@ -302,6 +304,11 @@ class DiceThroneApp {
       this.els.modalMenu.classList.remove('open');
       this.openTutorialManual();
     });
+    this.els.btnHomeRefresh?.addEventListener('click', () => this.forceHardRefresh());
+    this.els.btnMenuRefresh?.addEventListener('click', () => {
+      this.els.modalMenu.classList.remove('open');
+      this.forceHardRefresh();
+    });
     this.els.btnMenuResign.addEventListener('click', () => {
       this.els.modalMenu.classList.remove('open');
       if (!this.isSpectator && this.engine) {
@@ -320,7 +327,27 @@ class DiceThroneApp {
       else if (this.mode === 'online') this.startOnlineHost();
     });
 
-    this.els.btnUpdateReload.addEventListener('click', () => window.location.reload());
+    this.els.btnUpdateReload.addEventListener('click', () => this.forceHardRefresh());
+  }
+
+  /** Clear SW caches + unregister stale SW + reload with cache-busting query param (works in Telegram WebView). */
+  async forceHardRefresh() {
+    this.showToast('Обновляем игру...');
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch {
+      // ignore storage/SW errors
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('_r', String(Date.now()));
+    window.location.replace(url.toString());
   }
 
   _updateSoundMenuBtn() {

@@ -10,8 +10,8 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/tokens.css" />
-  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/tokens.css?v=0.5.6" />
+  <link rel="stylesheet" href="./css/styles.css?v=0.5.6" />
 </head>
 <body>
   <div id="app-shell">
@@ -69,7 +69,10 @@
 
       <div class="home-footer">
         <span id="home-stats">Побед: 0 · Поражений: 0</span>
-        <span id="home-version">v0.5</span>
+        <span class="home-footer-right">
+          <span id="home-version">v0.5.6</span>
+          <button id="btn-home-refresh" type="button" class="home-refresh-btn" title="Сбросить кэш и обновить игру">Обновить</button>
+        </span>
       </div>
     </section>
 
@@ -258,6 +261,7 @@
         </div>
         <button id="btn-menu-tutorial" type="button" class="btn btn-bronze">Интерактивная инструкция</button>
         <button id="btn-menu-sound" type="button" class="btn btn-ghost">Звук: Вкл</button>
+        <button id="btn-menu-refresh" type="button" class="btn btn-ghost">Обновить игру (сброс кэша)</button>
         <button id="btn-menu-resign" type="button" class="btn btn-crimson">Сдаться</button>
         <button id="btn-menu-home" type="button" class="btn btn-ghost">Выйти в меню</button>
         <button id="btn-menu-close" type="button" class="btn btn-grimoire">Продолжить</button>
@@ -283,6 +287,6 @@
     <div id="toast" class="toast" role="status"></div>
   </div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=0.5.6"></script>
 </body>
 </html>

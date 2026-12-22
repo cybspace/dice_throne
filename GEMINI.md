@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы над проектом
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.5.5`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.5.6`
 
 ---
 
@@ -45,7 +45,7 @@
 
 1. **Zero-Build и чистота `web/js/engine/`:** `web/` публикуется как чистая статика без сборщиков; в `web/js/engine/` запрещены любые обращения к DOM, `window`, `localStorage`, `sessionStorage`, `WebSocket`, `AudioContext`, `Telegram` и `Math.random`.
 2. **Ленивый Telegram SDK:** не добавлять синхронный `<script src="https://telegram.org/js/telegram-web-app.js">` в `index.html` — загрузка идёт только из `telegram.js` с таймаутом `3500 мс`.
-3. **Версионирование и кэш SW:** при любой правке кода синхронно поднимать `APP_VERSION` в `web/js/app.js` и `CACHE_NAME` / `ASSETS_CACHE_NAME` в `web/sw.js`; каждый новый файл в `web/` добавлять в `PRECACHE_ASSETS` в `web/sw.js`. Бюджет preload-ассетов `≤ 500 КБ` (сейчас `103.1 КБ`).
+3. **Версионирование и кэш SW:** при любой правке кода синхронно поднимать `APP_VERSION` в `web/js/app.js`, `?v=` у `tokens.css` / `styles.css` / `app.js` в `web/index.html` и `CACHE_NAME` / `ASSETS_CACHE_NAME` в `web/sw.js`; каждый новый файл в `web/` добавлять в `PRECACHE_ASSETS` в `web/sw.js`. Бюджет preload-ассетов `≤ 500 КБ` (сейчас `103.1 КБ`).
 4. **Градиенты в `web/assets/icons/sprite.svg`:** не вешать `style="display:none"` на корневой `<svg>` (использовать `width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden"`) и держать все `<linearGradient>` / `<radialGradient>` в верхнеуровневом `<defs>` корневого `<svg>`, а не внутри `<symbol>` — иначе Chrome/Safari/WebView не рисуют `url(#...)` внутри `<use>`.
 5. **Онлайн-дуэли:**
    - Вне Telegram `clientId` хранится в `sessionStorage` (`save-store.js`), чтобы 2 вкладки одного браузера могли играть друг с другом.
