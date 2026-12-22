@@ -293,11 +293,17 @@ export class SceneRenderer {
         (isSelfReaction && hasPlayableCard(selfP, 'reaction', hasFiveDice)));
     const totalCardsLeft = getTotalCardCharges(selfP.cardCharges);
 
+    const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
     if (this.els.btnActionCards) {
       this.els.btnActionCards.classList.toggle('highlight', Boolean(canPlayAnyCard && isSelfReaction));
       this.els.btnActionCards.classList.toggle('ready-offense', Boolean(canPlayAnyCard && isSelfOffense));
+      this.els.btnActionCards.classList.toggle('card-armed', Boolean(activeCard));
       this.els.btnActionCards.disabled = Boolean(isSpectator);
-      this.els.btnActionCards.innerHTML = `${svgIcon('ui-cards')}<span>CP (${totalCardsLeft})</span>`;
+      const cpIconId = activeCard ? activeCard.icon : 'ui-cards';
+      this.els.btnActionCards.title = activeCard
+        ? `Выбрана карта «${activeCard.name}» — выберите куб (повторный клик отменит)`
+        : 'Тактические карты CP';
+      this.els.btnActionCards.innerHTML = `${svgIcon(cpIconId)}<span>CP (${totalCardsLeft})</span>`;
     }
 
     // 5. Inline 5-Emote Reaction Bar overlapping the Roll + CP action row
@@ -474,13 +480,17 @@ export class SceneRenderer {
     const showDefenseResult = !showCard && Boolean(defenseShowcase);
     this._showcaseActiveNow = showCard || showDefenseResult;
 
+    const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
+    const isQuietCard = Boolean(
+      activeCard && (activeCard.id === 'reroll_one' || activeCard.id === 'shift_die')
+    );
+
     if (showCard) {
       this.els.stageTitle.textContent = `КАРТА CP • ${cardShowcase.cardName.toUpperCase()}`;
     } else if (showDefenseResult) {
       this.els.stageTitle.textContent = `ЗАЩИТА: ${defenseShowcase.hero.name.toUpperCase()} • РЕЗУЛЬТАТ`;
-    } else if (this.activeCardId) {
-      const card = getCardById(this.activeCardId);
-      this.els.stageTitle.textContent = `КАРТА «${card ? card.name.toUpperCase() : ''}» • ВЫБЕРИТЕ КУБ`;
+    } else if (activeCard && !isQuietCard) {
+      this.els.stageTitle.textContent = `КАРТА «${activeCard.name.toUpperCase()}» • ВЫБЕРИТЕ КУБ`;
     } else if (state.phase === PHASES.OFFENSE_ROLL) {
       this.els.stageTitle.textContent = `${ownerPrefix} • БРОСОК (${rollNum}/3)`;
     } else if (state.phase === PHASES.SKILL_SELECT) {
@@ -548,15 +558,14 @@ export class SceneRenderer {
       state.dice.length === 5;
     this._lastDiceValues = hasRolled ? displayDice.slice() : [];
 
-    const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
-    const showPicker = Boolean(activeCard && this._canPickCardDieNow);
+    const showPicker = Boolean(
+      activeCard &&
+        this._canPickCardDieNow &&
+        (!isQuietCard || this.activeCardDieIndex !== null)
+    );
 
     this._ensureDice3dNodes(displayHero, dieCount);
     this.els.diceRow.classList.toggle('defense-row', dieCount <= 4);
-    this.els.diceRow.classList.toggle(
-      'has-sub-info',
-      Boolean(showCard || showDefenseResult || showPicker || (isDefensePhase && state.pendingSkill))
-    );
 
     const heldArr =
       state.activePlayer === selfIdx && canAct
@@ -572,7 +581,7 @@ export class SceneRenderer {
         Boolean(heldArr[idx]) &&
         state.phase === PHASES.OFFENSE_ROLL;
       const isCardTarget = this._canPickCardDieNow && this.activeCardDieIndex === idx;
-      const isCardPickable = showPicker && this.activeCardDieIndex === null;
+      const isCardPickable = showPicker && this.activeCardDieIndex === null && !isQuietCard;
       const isCardAffected = showCard && cardShowcase.dieIndex === idx;
 
       btn.disabled = !this._canToggleHoldNow && !this._canPickCardDieNow && !this._showcaseActiveNow;

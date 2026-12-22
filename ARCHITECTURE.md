@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.5.12` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.5.14` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -76,13 +76,13 @@ web/js/
 
 - **Вёрстка (`web/index.html`, `web/css/tokens.css`, `web/css/styles.css`):**
   - Контейнер `#app-shell` (`max-width: 440px`, портретная сетка `9:16`), отступы вырезов через `--tg-safe-top` / `--tg-safe-bottom`.
-  - Ключевые зоны арены: `.vs-header` (`#vs-card-left/right`, `#vs-timer`, `#vs-round-label`, `#emote-bubble-left/right`), `.dice-stage` (`#dice-row`, `#stage-sub-info`, `#card-picker-bar`, `#reaction-bar`), `.skill-rows` (`50px` полоски), `.action-slot` (`#btn-primary-cta`, `#btn-action-cards`, оверлей `#emote-bar` с `position: absolute; inset: 0`), `.bottom-dock`.
+  - Ключевые зоны арены: `.vs-header` (`#vs-card-left/right`, `#vs-timer`, `#vs-round-label`, `#emote-bubble-left/right`), `.dice-stage` (`#dice-row` — единственный flow-элемент с `z-index: 4`, а все всплывающие плашки `#stage-title`, `#reaction-bar`, `#spectator-pill`, `#reconnect-banner`, `#stage-sub-info`, `#card-picker-bar` строго `position: absolute` с `z-index: 14–18` поверх кубов без сдвига геометрии), `.skill-rows` (`50px` полоски), `.action-slot` (`#btn-primary-cta`, `#btn-action-cards`, оверлей `#emote-bar` с `position: absolute; inset: 0`), `.bottom-dock`.
 - **`SceneRenderer` (`render/scene-renderer.js`) и витрины (`app.js`):**
   - Постоянные DOM-узлы 3D 6-гранных кубов (`preserve-3d`, `3 + 2` в атаке, `.defense-row` в защите), накладка `#ui-chain-lock`, бейдж `.die3d-badge` под каждым кубом.
   - `cardShowcase` (`1.7–2.1 с`): подсветка `.card-affected` и вращение целевого куба при `shift_die` / `reroll_one` / `set_six`; переходы фаз и ход AI ждут завершения витрины.
   - `defenseShowcase` (`2.8 с`): удержание кубов защиты с покомпонентными бейджами и формулой урона; `.spell-banner` позиционирован на `top: 60%`; тап по столу или `#btn-primary-cta` досрочно закрывает витрину.
   - Отображение `#vs-timer` строго при `timerSample.active === true` в виде простого убывающего числа (`45`, `25`, `7`…) в кованой плашке над `VS` (без SVG песочных часов); тики `250 мс` обновляют только таймер и полоску реакции через легковесный `SceneRenderer.updateTimer()` без полной перерисовки DOM.
-  - Выбор цели карты `CP`: до тапа по кубу кубы подсвечиваются `.card-pickable`, а снизу стола закреплена плашка `#card-picker-bar` с иконкой и названием выбранной карты; `reroll_one` и крайние грани `1`/`6` у `shift_die` применяются мгновенно по клику на куб без подтверждения (кнопки `-1`/`+1` показываются только для `2–5`).
+  - Выбор цели карты `CP`: для `reroll_one` и `shift_die` до тапа по кубу поле с костями не меняется (без верхних/нижних плашек и подсветки кубов) — меняется только пиктограмма и состояние `.card-armed` на кнопке `#btn-action-cards` (повторный клик отменяет выбор); `reroll_one` и крайние грани `1`/`6` у `shift_die` применяются мгновенно по клику на куб без подтверждения, а `#card-picker-bar` с `-1`/`+1` появляется только после выбора грани `2–5`. Для `set_six` сохраняется подсветка `.card-pickable` и подтверждение.
 - **Эффекты и звук:** `ParticleFX` (`render/particles.js` — Canvas 2D анимации скиллов + screen shake), `SoundEngine` (`audio/sfx.js` — процедурный Web Audio синтезатор, `suspend()` при сворачивании).
 - **UI-контроллеры (`web/js/ui/`):** `CardInspector` (`card-inspector.js` — инспектор скиллов/статусов, Книга умений и 3-строчное окно карт `CP` с бейджем `X/5 CP`, тегом тайминга и причиной недоступности на кнопках), `DuelLobbyUI` (`duel-lobby.js`), `InteractiveTutorial` (`tutorial.js` — ставит на паузу `TurnTimer` и AI; в онлайне автозапуск только на новом матче при `!isSpectator && seq <= 2`).
 - **Ассеты (`assets/asset-store.js`, `web/assets/manifest.json`):** разовая инъекция `sprite.svg` в DOM + `img.decode()` preload для `arena_tavern.jpg`, `portrait_berserker.jpg`, `portrait_paladin.jpg`. Текущий объём preload — **`103.1 КБ`** при бюджете **`≤ 500 КБ`**.

@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.12';
+const APP_VERSION = 'v0.5.14';
 
 class DiceThroneApp {
   constructor() {
@@ -124,6 +124,7 @@ class DiceThroneApp {
         this.renderArena();
       },
       onApplySkill: (skillId) => {
+        this.renderer.cancelCardTargeting();
         this.dispatchPlayerAction(ACTION_TYPES.SELECT_SKILL, { skillId });
       },
       onPlayCard: (cardId, dieIndex, delta) => {
@@ -138,6 +139,11 @@ class DiceThroneApp {
       },
       onOpenCards: () => {
         this.renderer.closeEmoteBar();
+        if (this.renderer.activeCardId) {
+          this.renderer.cancelCardTargeting();
+          this.renderArena();
+          return;
+        }
         this.openCardsDrawer();
       },
       onOpenChat: () => this.toggleEmoteBar(),
@@ -960,6 +966,9 @@ class DiceThroneApp {
 
   handlePrimaryAction({ held }) {
     if (!this.engine || this.isSpectator) return;
+    if (this.renderer.activeCardId) {
+      this.renderer.cancelCardTargeting();
+    }
     if (this.cardShowcase || this.defenseShowcase) {
       this._clearShowcases();
     }
