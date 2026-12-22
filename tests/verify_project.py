@@ -2,12 +2,13 @@
 """
 Zero-dependency (Python 3 stdlib) project verifier for Dice Throne Lite.
 Checks:
-  1. PWA manifest.webmanifest (relative start_url/scope, existing non-empty icons).
-  2. Service Worker web/sw.js (all code .js/.css in PRECACHE_ASSETS, paths exist, navigate -> ./index.html).
-  3. Asset manifest web/assets/manifest.json (paths exist, preload budget <= 500 KB).
-  4. HTML & security lint (no sync telegram-web-app.js, no hardcoded bot tokens, all static getElementById match index.html).
-  5. ESM import graph (relative imports resolve; js/engine/ imports zero forbidden layers/globals).
-  6. Local HTTP smoke-test on 127.0.0.1:0 (HTTP 200 and non-empty body for every asset).
+  1. Synchronized APP_VERSION across web/js/app.js, web/index.html, web/sw.js, and all 4 root .md headers.
+  2. PWA manifest.webmanifest (relative start_url/scope, existing non-empty icons).
+  3. Service Worker web/sw.js (all code .js/.css in PRECACHE_ASSETS, paths exist, navigate -> ./index.html).
+  4. Asset manifest web/assets/manifest.json (paths exist, preload budget <= 500 KB).
+  5. HTML & security lint (no sync telegram-web-app.js, no hardcoded bot tokens, all static getElementById match index.html).
+  6. ESM import graph (relative imports resolve; js/engine/ imports zero forbidden layers/globals).
+  7. Local HTTP smoke-test on 127.0.0.1:0 (HTTP 200 and non-empty body for every asset).
 """
 
 from __future__ import annotations
@@ -35,6 +36,39 @@ def fail(msg: str) -> None:
 
 def ok(msg: str) -> None:
     print(f"[OK]   {msg}")
+
+
+def check_versions() -> None:
+    app_src = (WEB / "js" / "app.js").read_text(encoding="utf-8")
+    m = re.search(r"APP_VERSION\s*=\s*['\"](v\d+\.\d+\.\d+)['\"]", app_src)
+    if not m:
+        fail("Could not parse APP_VERSION in web/js/app.js")
+        return
+    ver = m.group(1)
+    ver_num = ver.lstrip("v")
+
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    for asset in ("tokens.css", "styles.css", "app.js"):
+        if f"{asset}?v={ver_num}" not in html:
+            fail(f"web/index.html missing ?v={ver_num} on {asset}")
+    if f'id="home-version">{ver}<' not in html:
+        fail(f"web/index.html #home-version does not match {ver}")
+
+    sw_text = (WEB / "sw.js").read_text(encoding="utf-8")
+    for cache_var, prefix in (("CACHE_NAME", "dtl-code-"), ("ASSETS_CACHE_NAME", "dtl-assets-")):
+        if f"{cache_var} = '{prefix}{ver}'" not in sw_text and f'{cache_var} = "{prefix}{ver}"' not in sw_text:
+            fail(f"web/sw.js {cache_var} does not match {prefix}{ver}")
+
+    for doc_name in ("GEMINI.md", "GAME_DESIGN.md", "ARCHITECTURE.md", "ROADMAP.md"):
+        doc_path = ROOT / doc_name
+        if not doc_path.is_file():
+            fail(f"Missing SSOT doc: {doc_name}")
+            continue
+        header = "\n".join(doc_path.read_text(encoding="utf-8").splitlines()[:6])
+        if f"`{ver}`" not in header:
+            fail(f"{doc_name} header version does not match `{ver}`")
+
+    ok(f"Synchronized version validated ({ver} across app.js, index.html, sw.js, and 4 .md docs)")
 
 
 def check_manifest() -> None:
@@ -214,6 +248,7 @@ def check_http_smoke() -> None:
 
 
 def main() -> int:
+    check_versions()
     check_manifest()
     check_sw()
     check_asset_manifest()

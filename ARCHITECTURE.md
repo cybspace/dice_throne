@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.5.8` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.5.11` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -20,7 +20,7 @@ web/js/
 ├── storage/    # Профиль, per-tab clientId, логи матчей для Reconnect
 ├── audio/      # Процедурный Web Audio синтезатор
 ├── assets/     # Инъекция sprite.svg + preload изображений через img.decode()
-└── app.js      # Главный оркестратор приложения (APP_VERSION = 'v0.5.8')
+└── app.js      # Главный оркестратор приложения (единый источник APP_VERSION)
 ```
 
 ---
@@ -53,7 +53,7 @@ web/js/
 - **PRNG и хеш состояния:** `mulberry32(matchSeed)` (`rng.js`) + `fnv1a32Hex` в `computeStateHash(state)` (хеширует `seq`, `presetId`, `phase`, `turnNumber`, `activePlayer`, `rngState`, `rollsLeft`, `dice`, `held`, `defenseDice`, `reactionUsedThisTurn`, `pendingSkill`, `winner`, `draw`, `players[*].{heroId, hp, cp, cardCharges, statuses}`). Состояние сериализуется через `exportSnapshot()` / `importSnapshot()`.
 - **Окно реакции:** открывается в `_handleSelectSkill` только при `!reactionUsedThisTurn && hasPlayableCard(defender, 'reaction', dice.length === 5)`.
 - **События `EventBus` (`engine.subscribe`):** `HERO_SELECTED`, `MATCH_STARTED`, `TURN_STARTED`, `UPKEEP_DOT`, `DICE_ROLLED`, `ROLLING_FINISHED`, `CARD_PLAYED` (`oldVal`, `newVal`, `oldFaceLabel`, `newFaceLabel`, `diceSnapshot`, `offenseHeroId`, `inReaction`, `outcome: 'disrupted'|'survived'|'modified'|'buff'`, `disruptedName`, `survivedName`), `SKILL_DISRUPTED`, `SKILL_SELECTED`, `REACTION_OPENED`, `REACTION_PASSED`, `DEFENSE_OPENED`, `DEFENSE_ROLLED` (`defender`, `dice`, `outcome`), `COMBAT_RESOLVED` (`rawDamage`, `blocked`, `armorMitigated`, `finalDamage`, `counterDamage`, `attackerHeal`, `defenderHeal`, `cpGained`, `unblockable`, `ultimate`), `MATCH_ENDED`.
-- **Таймер (`clock.js`):** чистый детерминированный `TurnTimer` (поддержка паузы для инструктажа, `sample()` возвращает `{ active, remainingSec, fraction }`).
+- **Таймер (`clock.js`):** чистый детерминированный `TurnTimer` (поддержка паузы для инструктажа, `sample()` возвращает `{ active, remainingMs, remainingSec, ratio, expired }`). В `app.js` таймер работает во всех режимах (`online`, `ai`, `hotseat`) и по истечении отправляет `TIMEOUT_AUTO`, закрывая инспектор и выбор цели карты.
 - **AI (`ai-bot.js`):** полный перебор `2^5 = 32` масок `held` по EV (точный перебор исходов для 1–2 перебрасываемых кубов, эвристика для 3–5), учёт `cardCharges` и флага `reactionUsedThisTurn`.
 
 ---
@@ -81,9 +81,10 @@ web/js/
   - Постоянные DOM-узлы 3D 6-гранных кубов (`preserve-3d`, `3 + 2` в атаке, `.defense-row` в защите), накладка `#ui-chain-lock`, бейдж `.die3d-badge` под каждым кубом.
   - `cardShowcase` (`1.7–2.1 с`): подсветка `.card-affected` и вращение целевого куба при `shift_die` / `reroll_one` / `set_six`; переходы фаз и ход AI ждут завершения витрины.
   - `defenseShowcase` (`2.8 с`): удержание кубов защиты с покомпонентными бейджами и формулой урона; `.spell-banner` позиционирован на `top: 60%`; тап по столу или `#btn-primary-cta` досрочно закрывает витрину.
-  - Отображение `#vs-timer` строго при `timerSample.active === true`.
+  - Отображение `#vs-timer` строго при `timerSample.active === true` в виде простого убывающего числа (`45`, `25`, `7`…) в кованой плашке над `VS` (без SVG песочных часов); тики `250 мс` обновляют только таймер и полоску реакции через легковесный `SceneRenderer.updateTimer()` без полной перерисовки DOM.
+  - Выбор цели карты `CP`: до тапа по кубу кубы подсвечиваются `.card-pickable`, а снизу стола закреплена плашка `#card-picker-bar` с иконкой и названием выбранной карты; `reroll_one` и крайние грани `1`/`6` у `shift_die` применяются мгновенно по клику на куб без подтверждения (кнопки `-1`/`+1` показываются только для `2–5`).
 - **Эффекты и звук:** `ParticleFX` (`render/particles.js` — Canvas 2D анимации скиллов + screen shake), `SoundEngine` (`audio/sfx.js` — процедурный Web Audio синтезатор, `suspend()` при сворачивании).
-- **UI-контроллеры (`web/js/ui/`):** `CardInspector` (`card-inspector.js`), `DuelLobbyUI` (`duel-lobby.js`), `InteractiveTutorial` (`tutorial.js` — ставит на паузу `TurnTimer` и AI; в онлайне автозапуск только на новом матче при `!isSpectator && seq <= 2`).
+- **UI-контроллеры (`web/js/ui/`):** `CardInspector` (`card-inspector.js` — инспектор скиллов/статусов, Книга умений и 3-строчное окно карт `CP` с бейджем `X/5 CP`, тегом тайминга и причиной недоступности на кнопках), `DuelLobbyUI` (`duel-lobby.js`), `InteractiveTutorial` (`tutorial.js` — ставит на паузу `TurnTimer` и AI; в онлайне автозапуск только на новом матче при `!isSpectator && seq <= 2`).
 - **Ассеты (`assets/asset-store.js`, `web/assets/manifest.json`):** разовая инъекция `sprite.svg` в DOM + `img.decode()` preload для `arena_tavern.jpg`, `portrait_berserker.jpg`, `portrait_paladin.jpg`. Текущий объём preload — **`103.1 КБ`** при бюджете **`≤ 500 КБ`**.
 
 ---
@@ -92,7 +93,7 @@ web/js/
 
 - **Telegram Bridge (`web/js/platform/telegram.js`):** асинхронная загрузка `telegram-web-app.js` с таймаутом `3500 мс` только при признаках WebView; обработка `safe-area`, `HapticFeedback`, `BackButton`, `start_param` / `?startapp=`, `deactivated`/`activated`.
 - **Service Worker (`web/sw.js`):**
-  - Раздельные версионируемые кэши `dtl-code-v0.5.8` (35 precached путей) и `dtl-assets-v0.5.8`.
+  - Раздельные версионируемые кэши `dtl-code-<APP_VERSION>` (35 precached путей) и `dtl-assets-<APP_VERSION>`.
   - Навигация (`req.mode === 'navigate'`) всегда маппится на `./index.html` (игнорируя `?startapp=`).
   - Код: `Network-First` (`{ cache: 'reload' }`, таймаут `4500 мс`) + офлайн fallback `caches.match(req, { ignoreSearch: true })`. Арт/аудио: `Cache-First`. Cross-origin и WSS — строгий bypass.
   - `forceHardRefresh()` (`app.js`, кнопки `#btn-home-refresh`, `#btn-menu-refresh`, `#btn-update-reload`): очищает `caches`, разрегистрирует SW и перезагружает страницу с `&_r=<timestamp>` для пробития кэша Telegram WebView.
@@ -102,7 +103,7 @@ web/js/
 
 ## 7. Верификация и автотесты
 
-- **`tests/verify_project.py`:** валидация `manifest.webmanifest`, `sw.js` (`PRECACHE_ASSETS` покрывает все `.js`/`.css`), бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/`, локальный HTTP 200 smoke-test всех файлов в `web/`.
+- **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html`, `sw.js` и шапки всех 4 `.md`-документов), `manifest.webmanifest`, `sw.js` (`PRECACHE_ASSETS` покрывает все `.js`/`.css`), бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/`, локальный HTTP 200 smoke-test всех файлов в `web/`.
 - **`web/test.html` + `web/tests/engine.test.js` (10/10 тестов):**
   1. Комбо-матчер и умные подсказки (`missingHint`).
   2. Калькулятор защиты (3 куба Берсерка, 4 куба Паладина).

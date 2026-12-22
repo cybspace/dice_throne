@@ -39,7 +39,7 @@
 - **Ростер героев:** активны строго 2 героя (`berserker`, `paladin`). Новых героев добавлять только по явному запросу.
 - **Визуал Арены:** сохранять соответствие [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (единая верхняя шапка с медальоном `VS`, числовым таймером сверху вместо песочных часов и лентой раунда; все 6 умений видны сразу в 1 колонку без обрезки).
 - **Панель действий и Чат:** не возвращать текстовый чат и вкладку «Бой»; кнопка `CP (X)` остаётся справа от кнопки броска, нижний док — строго `КНИГА | ЧАТ | МЕНЮ`, где `ЧАТ` открывает 5 пиктограмм-реакций поверх строки действий и сразу скрывается после выбора.
-- **Прозрачность защиты и карт `CP`:** сохранять конечные заряды карт, блокировку кубов после реакции соперника (`DICE_LOCKED_AFTER_REACTION`) и наглядные витрины `cardShowcase` / `defenseShowcase` на столе.
+- **Прозрачность защиты и карт `CP`:** сохранять конечные заряды карт, блокировку кубов после реакции соперника (`DICE_LOCKED_AFTER_REACTION`), наглядные витрины `cardShowcase` / `defenseShowcase`, аккуратную 3-строчную карточку в окне карт `CP` с причинами недоступности, видимую индикацию выбранной карты до выбора куба и мгновенное применение «Принудительного переброса» и крайних граней `1`/`6` «Сдвига судьбы» без подтверждения (выбор `-1`/`+1` только для `2–5`).
 - **Стартовый инструктаж:** не убирать 60-секундный инструктаж с кнопкой `Пропустить` (и поочерёдный показ для P1/P2 в Hotseat).
 
 ---
@@ -48,20 +48,22 @@
 
 1. **Zero-Build и headless-чистота:** не вводить сборщики; соблюдать полную изоляцию `web/js/engine/` от браузерных/сетевых API и `Math.random` (контракт — в [ARCHITECTURE.md §3](./ARCHITECTURE.md)).
 2. **Ленивый Telegram SDK:** запрещено добавлять синхронный `<script src="https://telegram.org/js/telegram-web-app.js">` в `web/index.html`.
-3. **Синхронное версионирование и кэш SW:** при **любой** правке кода синхронно поднимать версию в `web/js/app.js` (`APP_VERSION`), `web/index.html` (`?v=` у CSS и `app.js`) и `web/sw.js` (`CACHE_NAME`, `ASSETS_CACHE_NAME`); каждый новый файл в `web/` добавлять в `PRECACHE_ASSETS`; сохранять `{ ignoreSearch: true }`, `forceHardRefresh()` и бюджет preload-ассетов `≤ 500 КБ`.
+3. **Синхронное версионирование и кэш SW:** при **любой** правке кода в `web/` синхронно поднимать версию в `web/js/app.js` (`APP_VERSION`), `web/index.html` (`?v=` у CSS/JS и `#home-version`), `web/sw.js` (`CACHE_NAME`, `ASSETS_CACHE_NAME`) и в шапках всех 4 документов (`GEMINI.md`, `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`) — сверяется автоматически в `tests/verify_project.py`; каждый новый файл в `web/` добавлять в `PRECACHE_ASSETS`; сохранять `{ ignoreSearch: true }`, `forceHardRefresh()` и бюджет preload-ассетов `≤ 500 КБ`.
 4. **Градиенты в `web/assets/icons/sprite.svg`:** не вешать `style="display:none"` на корневой `<svg>` (держать `width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden"`) и объявлять все `<linearGradient>` / `<radialGradient>` в верхнеуровневом `<defs>`, а не внутри `<symbol>` — иначе Chrome/Safari/WebView не рисуют `url(#...)` в `<use>`.
 5. **Критичные инварианты онлайна:** не ломать per-tab `clientId` в `sessionStorage` (`save-store.js`), защиту от отката `incomingSeq < currentSeq` (`session-manager.js`) и приоритет реле на порту `443` (`transport-wss.js`).
 6. **Локальная отладка на Windows:**
    - В Python `http.server` использовать `ThreadingHTTPServer` и явно задавать `.js` → `application/javascript; charset=utf-8` и `.svg` → `image/svg+xml` (иначе реестр Windows может отдавать `.js` как `text/plain` и ломать ES Modules).
    - При автоскриншотах `index.html` в headless Chrome глушить регистрацию `sw.js`, иначе `--virtual-time-budget` зависает на активном Service Worker.
+7. **Синхронизация документации (SSOT) перед завершением задачи:** при изменении механик/баланса/UX обновлять [GAME_DESIGN.md](./GAME_DESIGN.md); при изменении модулей, методов рендера/UI, контрактов, SW или тестов — [ARCHITECTURE.md](./ARCHITECTURE.md); при закрытии пункта бэклога — удалять его из [ROADMAP.md](./ROADMAP.md); при новом продуктовом требовании/запрете пользователя — фиксировать в `§3` этого файла.
 
 ---
 
 ## 5. Обязательные проверки после правок
 
-- **Статика, SW, импорты, чистота `engine/`, бюджет ассетов, HTTP 200:**
+- **Статика, синхронность версий (код + 4 `.md`), SW, импорты, чистота `engine/`, бюджет ассетов, HTTP 200:**
   ```powershell
   python tests/verify_project.py
   ```
+- **Ревизия документации (SSOT):** перед коммитом/пушем проверить, что все изменения правил/UX/архитектуры отражены в `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md` и `GEMINI.md`.
 - **Браузерные автотесты (`web/test.html`, 10/10):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
 - **Деплой:** пуш в `main` автоматически запускает публикацию на GitHub Pages через `.github/workflows/deploy-pages.yml`.
