@@ -113,6 +113,7 @@ web/js/
 ## 7. Верификация и автотесты
 
 - **`scripts/bump_version.py`:** атомарный подъём `APP_VERSION` одной командой (`python scripts/bump_version.py vX.Y.Z`) во всех файлах кода, `importmap`, `sw.js`, `assets/manifest.json` и 4 `.md`-документах.
+- **`scripts/ship.py`:** единая команда релиза и деплоя (`python scripts/ship.py [--bump patch|minor|major|vX.Y.Z] -m "..."`) — объединяет подъём версии, `verify_project.py`, headless-прогон `web/test.html` (автоматически при изменении `web/js/` или `web/index.html`) и `git add` → `commit` → `push`.
 - **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html` + `importmap` для всех `web/js/**/*.js`, `sw.js` и шапки всех 4 `.md`-документов), запрета `cache.addAll()` и требования `cache: 'no-store'` в `sw.js`, `manifest.webmanifest`, `PRECACHE_ASSETS`, бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/` (включая `Math.random` и `sessionStorage`), локальный HTTP 200 smoke-test всех файлов в `web/`.
 - **`web/test.html` + `web/tests/engine.test.js` (25 проверок / 15 сьютов):**
   1. Комбо-матчер и умные подсказки (`missingHint`).

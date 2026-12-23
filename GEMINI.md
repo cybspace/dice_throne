@@ -29,7 +29,7 @@
 | Оркестратор, TMA Bridge, звук, ассеты, сохранение | `web/js/app.js`, `platform/telegram.js`, `audio/sfx.js`, `assets/asset-store.js`, `storage/save-store.js` |
 | Спрайты, портреты, фоны арен, WAV-сэмплы, PWA-манифест и SW | `web/assets/icons/sprite.svg`, `web/assets/art/`, `web/assets/audio/`, `web/assets/manifest.json`, `web/manifest.webmanifest`, `web/sw.js` |
 | Опциональный stateless-вебхук Telegram (`/duel`, inline `@bot`) | `webhook/` (`worker.js`, `wrangler.toml`, `README.md`) |
-| Верификатор, автоподъём версий, тесты и CI-деплой на Pages | `tests/verify_project.py`, `scripts/bump_version.py`, `web/test.html`, `web/tests/engine.test.js`, `.github/workflows/deploy-pages.yml` |
+| Верификатор, автоподъём версий, релизный шиппер, тесты и CI-деплой | `tests/verify_project.py`, `scripts/bump_version.py`, `scripts/ship.py`, `web/test.html`, `web/tests/engine.test.js`, `.github/workflows/deploy-pages.yml` |
 
 ---
 
@@ -70,4 +70,9 @@
   ```
 - **Ревизия документации (SSOT):** перед коммитом/пушем проверить, что все изменения правил/UX/архитектуры отражены в `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md` и `GEMINI.md`.
 - **Браузерные автотесты (`web/test.html`, 25/25 / 15 сьютов):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
-- **Деплой:** пуш в `main` автоматически запускает публикацию на GitHub Pages через `.github/workflows/deploy-pages.yml`.
+- **Релиз и заливка в Git (1 команда вместо цепочки шагов):** в этом проекте вместо `git ship` и раздельных `git add`/`commit`/`push` использовать `scripts/ship.py` (`BypassSandbox: true`):
+  ```powershell
+  python scripts/ship.py --bump patch -m "краткое описание релиза"   # при правках в web/
+  python scripts/ship.py -m "краткое описание"                       # без смены версии (доки/скрипты)
+  ```
+  Скрипт сам поднимает версию (если задан `--bump`), прогоняет `tests/verify_project.py` и `web/test.html` (автоматически при правках `web/js/` или `web/index.html`), затем коммитит и пушит в `origin/main` (пуш автоматически запускает публикацию на GitHub Pages через `.github/workflows/deploy-pages.yml`).
