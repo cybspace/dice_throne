@@ -971,6 +971,10 @@ body {
   pointer-events: none;
 }
 
+.stage-phase-pill.hidden {
+  display: none;
+}
+
 /* =============== REAL 3D SPINNING 6-FACE BONE DICE (SPACIOUS 3+2 TAVERN LAYOUT) =============== */
 .dice-row {
   position: relative;
@@ -1215,16 +1219,17 @@ body {
   position: absolute;
   left: 10px;
   right: 10px;
-  top: 26px;
+  top: 5px;
   z-index: 15;
   display: none;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
   background: rgba(20, 12, 28, 0.94);
   border: 1.5px solid #c084fc;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.85), 0 0 10px rgba(192, 132, 252, 0.25);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.85), 0 0 10px rgba(192, 132, 252, 0.25);
   color: #f3e8ff;
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 1.2;
   pointer-events: none;
 }
 
@@ -1244,9 +1249,28 @@ body {
   font-size: 11px;
 }
 
-.reaction-bar.visible { display: flex; flex-direction: column; gap: 4px; }
-.reaction-row { display: flex; justify-content: space-between; font-weight: 700; }
-.reaction-track { height: 4px; border-radius: 99px; background: #0d090e; overflow: hidden; }
+.reaction-bar.visible { display: flex; flex-direction: column; gap: 3px; }
+.reaction-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  min-width: 0;
+}
+#reaction-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#reaction-timer-text {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: #f6dca0;
+}
+.reaction-track { height: 3px; border-radius: 99px; background: #0d090e; overflow: hidden; }
 .reaction-fill { height: 100%; background: linear-gradient(90deg, #c084fc, #f2cf83); transition: width 0.15s linear; }
 
 .card-picker-bar.visible { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

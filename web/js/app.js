@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.15';
+const APP_VERSION = 'v0.5.16';
 
 class DiceThroneApp {
   constructor() {

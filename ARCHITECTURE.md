@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.5.15` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.5.16` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -76,7 +76,7 @@ web/js/
 
 - **Вёрстка (`web/index.html`, `web/css/tokens.css`, `web/css/styles.css`):**
   - Контейнер `#app-shell` (`max-width: 440px`, портретная сетка `9:16`), отступы вырезов через `--tg-safe-top` / `--tg-safe-bottom`.
-  - Ключевые зоны арены: `.vs-header` (`#vs-card-left/right`, `#vs-timer`, `#vs-round-label`, `#emote-bubble-left/right`), `.dice-stage` (`#dice-row` — единственный flow-элемент с `z-index: 4`, а все всплывающие плашки `#stage-title`, `#reaction-bar`, `#spectator-pill`, `#reconnect-banner`, `#briefing-pause-banner`, `#stage-sub-info`, `#card-picker-bar` строго `position: absolute` с `z-index: 14–19` поверх кубов без сдвига геометрии), `.skill-rows` (`50px` полоски), `.action-slot` (`#btn-primary-cta`, `#btn-action-cards`, оверлей `#emote-bar` с `position: absolute; inset: 0`), `.bottom-dock`.
+  - Ключевые зоны арены: `.vs-header` (`#vs-card-left/right`, `#vs-timer`, `#vs-round-label`, `#emote-bubble-left/right`), `.dice-stage` (`#dice-row` — единственный flow-элемент с `z-index: 4`, а все всплывающие плашки `#stage-title`, `#reaction-bar` (занимает верхний край `top: 5px` в 1 строку вместо скрываемого `#stage-title`, не перекрывая цифры 1-го ряда кубов), `#spectator-pill`, `#reconnect-banner`, `#briefing-pause-banner`, `#stage-sub-info`, `#card-picker-bar` строго `position: absolute` с `z-index: 14–19` поверх кубов без сдвига геометрии), `.skill-rows` (`50px` полоски), `.action-slot` (`#btn-primary-cta`, `#btn-action-cards`, оверлей `#emote-bar` с `position: absolute; inset: 0`), `.bottom-dock`.
 - **`SceneRenderer` (`render/scene-renderer.js`) и витрины (`app.js`):**
   - Постоянные DOM-узлы 3D 6-гранных кубов (`preserve-3d`, `3 + 2` в атаке, `.defense-row` в защите), накладка `#ui-chain-lock`, бейдж `.die3d-badge` под каждым кубом.
   - `cardShowcase` (`1.7–2.1 с`): подсветка `.card-affected` и вращение целевого куба при `shift_die` / `reroll_one` / `set_six`; переходы фаз и ход AI ждут завершения витрины.

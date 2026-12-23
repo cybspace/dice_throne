@@ -566,15 +566,16 @@ export class SceneRenderer {
       this.els.stageTitle.textContent = 'ДУЭЛЬ ЗАВЕРШЕНА';
     }
 
-    // Reaction bar (hide during showcase so result text is unobstructed)
+    // Reaction bar replaces #stage-title at the very top of the board so top-row dice digits stay 100% visible
     const inReaction = state.phase === PHASES.REACTION_WINDOW && !showCard && !showDefenseResult;
     this.els.reactionBar.classList.toggle('visible', inReaction);
+    this.els.stageTitle.classList.toggle('hidden', inReaction);
     if (inReaction) {
       const defenderIsSelf = 1 - state.activePlayer === selfIdx;
       const skillName = state.pendingSkill ? state.pendingSkill.skill.name : 'Атака';
       this.els.reactionText.textContent =
         defenderIsSelf && canAct
-          ? `Враг применил «${skillName}» — сыграть карту?`
+          ? `«${skillName}» — сыграть карту CP?`
           : 'Соперник думает над реакцией...';
       const sec = timerSample && timerSample.active ? timerSample.remainingSec : 0;
       const pct = timerSample && timerSample.active ? Math.round(timerSample.ratio * 100) : 0;
