@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.6.0';
+const APP_VERSION = 'v0.6.1';
 
 class DiceThroneApp {
   constructor() {
@@ -184,7 +184,7 @@ class DiceThroneApp {
 
   async init() {
     this._stripRefreshParamFromUrl();
-    await this.assets.init();
+    await this.assets.init(APP_VERSION);
 
     const unlockOnce = () => {
       this.sfx.unlock();

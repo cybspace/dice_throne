@@ -12,19 +12,37 @@ export class AssetStore {
     this.loaded = false;
   }
 
-  async init() {
+  _withVersion(path, version) {
+    if (!version) return path;
+    const sep = path.includes('?') ? '&' : '?';
+    return `${path}${sep}v=${encodeURIComponent(version)}`;
+  }
+
+  async _fetchFreshOrCached(url) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res && res.ok) return res;
+    } catch {
+      // Offline PWA fallback -> let Service Worker serve from cache
+    }
+    return fetch(url);
+  }
+
+  async init(version = '') {
     if (this.loaded) return;
     try {
-      const mRes = await fetch('./assets/manifest.json');
-      if (mRes.ok) {
+      const mRes = await this._fetchFreshOrCached(
+        this._withVersion('./assets/manifest.json', version)
+      );
+      if (mRes && mRes.ok) {
         this.manifest = await mRes.json();
       }
       const items = this.manifest?.preload || [];
 
       const spriteEntry = items.find((a) => a.type === 'svg-sprite');
       const spritePath = spriteEntry ? spriteEntry.path : './assets/icons/sprite.svg';
-      const sRes = await fetch(spritePath);
-      if (sRes.ok) {
+      const sRes = await this._fetchFreshOrCached(this._withVersion(spritePath, version));
+      if (sRes && sRes.ok) {
         const svgText = await sRes.text();
         let host = document.getElementById('svg-sprite-host');
         if (!host) {

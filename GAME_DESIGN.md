@@ -1,6 +1,6 @@
 # GAME_DESIGN.md — Геймдизайн `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.6.0` · **Связанные документы:** [ARCHITECTURE.md](./ARCHITECTURE.md) (техреализация) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
+> **Актуальная версия:** `v0.6.1` · **Связанные документы:** [ARCHITECTURE.md](./ARCHITECTURE.md) (техреализация) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
 

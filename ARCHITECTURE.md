@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.6.0` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.6.1` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -85,7 +85,7 @@ web/js/
   - Выбор цели карты `CP`: для всех кубовых карт (`reroll_one`, `shift_die`, `set_six`) до тапа по кубу поле с костями не меняется (без верхних/нижних плашек и подсветки кубов) — меняется только пиктограмма и состояние `.card-armed` на кнопке `#btn-action-cards` (повторный клик отменяет выбор); `reroll_one`, `set_six` (на гранях `1–5`; клик по уже стоящей `6` вызывает `onInvalidCardTarget` без снятия выбора) и крайние грани `1`/`6` у `shift_die` применяются мгновенно по клику на куб без подтверждения, а `#card-picker-bar` с `-1`/`+1` появляется только после выбора грани `2–5`.
 - **Эффекты и звук:** `ParticleFX` (`render/particles.js` — Canvas 2D анимации скиллов + screen shake), `SoundEngine` (`audio/sfx.js` — процедурный Web Audio синтезатор, `suspend()` при сворачивании).
 - **UI-контроллеры (`web/js/ui/`):** `CardInspector` (`card-inspector.js` — инспектор скиллов/статусов, Книга умений и 3-строчное окно карт `CP` с бейджем `X/5 CP`, тегом тайминга и причиной недоступности на кнопках, включая `Пауза` и `Все кубы = 6`), `DuelLobbyUI` (`duel-lobby.js` — компактная сетка выбора 4 героев `2×2`), `InteractiveTutorial` (`tutorial.js` — ставит на паузу `TurnTimer` и AI; в онлайне автозапуск только на новом матче при `!isSpectator && seq <= 2 && !isBriefingBothReady()`, а при раннем закрытии включает оверлей-паузу `#briefing-pause-banner` со страховочным лимитом `63 с` до получения `BRIEFING_READY` соперника).
-- **Ассеты (`assets/asset-store.js`, `web/assets/manifest.json`):** разовая инъекция `sprite.svg` в DOM + `img.decode()` preload для `arena_tavern.jpg` и 4 портретов (`portrait_berserker.jpg`, `portrait_paladin.jpg`, `portrait_pyromancer.jpg`, `portrait_shadow.jpg`). Текущий объём preload — **`140.8 КБ`** при бюджете **`≤ 500 КБ`**.
+- **Ассеты (`assets/asset-store.js`, `web/assets/manifest.json`):** разовая инъекция `sprite.svg` в DOM с cache-bust `?v=<APP_VERSION>` + `{ cache: 'no-store' }` (и офлайн-фоллбэком на кэш SW, чтобы WebView никогда не отдавал старый спрайт после релиза) + `img.decode()` preload для `arena_tavern.jpg` и 4 портретов (`portrait_berserker.jpg`, `portrait_paladin.jpg`, `portrait_pyromancer.jpg`, `portrait_shadow.jpg`). Текущий объём preload — **`140.8 КБ`** при бюджете **`≤ 500 КБ`**.
 
 ---
 

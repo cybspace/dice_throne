@@ -21,6 +21,7 @@ import socketserver
 import sys
 import threading
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -179,7 +180,24 @@ def check_asset_manifest() -> None:
             total_bytes += p.stat().st_size
     if total_bytes > budget_kb * 1024:
         fail(f"Preload asset budget exceeded: {total_bytes / 1024:.1f} KB > {budget_kb} KB")
-    ok(f"assets/manifest.json validated ({total_bytes / 1024:.1f} KB / {budget_kb} KB)")
+
+    # Validate sprite.svg XML and verify every icon/crestIcon referenced in js/data/*.js exists
+    sprite_path = WEB / "assets" / "icons" / "sprite.svg"
+    try:
+        root = ET.parse(sprite_path).getroot()
+        symbol_ids = {el.attrib["id"] for el in root.iter() if el.tag.endswith("symbol") and "id" in el.attrib}
+    except Exception as exc:
+        fail(f"Invalid XML in web/assets/icons/sprite.svg: {exc}")
+        symbol_ids = set()
+
+    if symbol_ids:
+        for data_js in (WEB / "js" / "data").glob("*.js"):
+            src = data_js.read_text(encoding="utf-8")
+            for icon_id in re.findall(r"(?:icon|crestIcon)\s*:\s*['\"]([a-z0-9-]+)['\"]", src):
+                if icon_id not in symbol_ids:
+                    fail(f"Missing SVG symbol #{icon_id} referenced in {data_js.relative_to(ROOT)}")
+
+    ok(f"assets/manifest.json & sprite.svg validated ({total_bytes / 1024:.1f} KB / {budget_kb} KB, {len(symbol_ids)} symbols)")
 
 
 def check_html_and_ids() -> None:
