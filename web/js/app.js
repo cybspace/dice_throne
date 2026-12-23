@@ -26,7 +26,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.6.4';
+const APP_VERSION = 'v0.6.5';
 
 class DiceThroneApp {
   constructor() {
@@ -141,10 +141,12 @@ class DiceThroneApp {
       onInspectSkill: (hero, skill) => this.inspector.openSkill(hero, skill),
       onInspectStatus: (statusId) => this.inspector.openStatus(statusId),
       onOpenBook: () => {
+        this.sfx.playClick();
         this.renderer.closeEmoteBar();
         this.openSkillBook();
       },
       onOpenCards: () => {
+        this.sfx.playClick();
         this.renderer.closeEmoteBar();
         if (this.renderer.activeCardId) {
           this.renderer.cancelCardTargeting();
@@ -153,13 +155,17 @@ class DiceThroneApp {
         }
         this.openCardsDrawer();
       },
-      onOpenChat: () => this.toggleEmoteBar(),
+      onOpenChat: () => {
+        this.sfx.playClick();
+        this.toggleEmoteBar();
+      },
       onSendChat: (text) => this.sendLocalChat(text),
       onClearUnreadChat: () => {
         this.unreadChat = 0;
       },
       onDismissShowcase: () => this._dismissShowcases(),
       onOpenSettings: () => {
+        this.sfx.playClick();
         this.renderer.closeEmoteBar();
         this.openSettingsModal();
       },
@@ -337,6 +343,7 @@ class DiceThroneApp {
 
     this.els.presetSwitch.querySelectorAll('.preset-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.sfx.playClick();
         this.selectedPresetId = btn.dataset.presetId;
         this.meta.presetId = this.selectedPresetId;
         this.saveStore.saveMeta(this.meta);
@@ -344,9 +351,18 @@ class DiceThroneApp {
       });
     });
 
-    this.els.btnModeOnline.addEventListener('click', () => this.startOnlineHost());
-    this.els.btnModeAi.addEventListener('click', () => this.startOfflinePick('ai'));
-    this.els.btnModeHotseat.addEventListener('click', () => this.startOfflinePick('hotseat'));
+    this.els.btnModeOnline.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.startOnlineHost();
+    });
+    this.els.btnModeAi.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.startOfflinePick('ai');
+    });
+    this.els.btnModeHotseat.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.startOfflinePick('hotseat');
+    });
 
     this.els.btnJoinToken.addEventListener('click', () => {
       const raw = (this.els.inputJoinToken.value || '').trim();
@@ -367,6 +383,7 @@ class DiceThroneApp {
     this.els.btnMenuSound.addEventListener('click', () => {
       this.meta.muted = !this.meta.muted;
       this.sfx.setMuted(this.meta.muted);
+      if (!this.meta.muted) this.sfx.playClick();
       this.saveStore.saveMeta(this.meta);
       this._updateSoundMenuBtn();
     });
