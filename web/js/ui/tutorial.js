@@ -8,7 +8,7 @@
  * Includes a live 1:00 countdown bar and an instant "Пропустить" button.
  */
 
-import { getHeroById } from '../data/heroes.js';
+import { HERO_LIST, getHeroById } from '../data/heroes.js';
 import { TACTICAL_CARDS } from '../data/cards.js';
 import { STATUSES } from '../data/statuses.js';
 import { evaluateSkills } from '../engine/combo-matcher.js';
@@ -32,14 +32,21 @@ export class InteractiveTutorial {
     this.active = false;
     this.step = 0;
     this.hero = null;
+    this.allowHeroSwitch = true;
     this.playerLabel = '';
-    this.nextCtaLabel = 'В бой!';
-    this.durationSec = DEFAULT_DURATION_SEC;
-    this.remainingSec = DEFAULT_DURATION_SEC;
+    this.nextCtaLabel = 'Закрыть';
+    this.durationSec = 0;
+    this.remainingSec = 0;
     this.startedAt = 0;
     this.timerId = null;
     this.onDone = null;
     this.onTickSound = null;
+
+    this.backdrop?.addEventListener('click', (e) => {
+      if (e.target === this.backdrop && this.durationSec === 0) {
+        this.close(true);
+      }
+    });
 
     // Interactive state inside tabs
     this.demoDice = [1, 2, 4, 4, 6];
@@ -65,14 +72,16 @@ export class InteractiveTutorial {
    * }} opts
    */
   open({
-    heroId,
-    playerLabel = 'Подготовка к дуэли',
-    nextCtaLabel = 'В бой!',
-    durationSec = DEFAULT_DURATION_SEC,
+    heroId = 'berserker',
+    playerLabel = 'Инструкция и герои',
+    nextCtaLabel = 'Закрыть',
+    durationSec = 0,
+    allowHeroSwitch = true,
+    initialStep = 0,
     onDone,
     onTickSound,
-  }) {
-    const hero = getHeroById(heroId);
+  } = {}) {
+    const hero = getHeroById(heroId) || HERO_LIST[0];
     if (!hero || !this.backdrop || !this.cardEl) {
       onDone?.();
       return;
@@ -80,8 +89,9 @@ export class InteractiveTutorial {
 
     this._clearTimer();
     this.active = true;
-    this.step = 0;
+    this.step = Math.max(0, Math.min(3, initialStep | 0));
     this.hero = hero;
+    this.allowHeroSwitch = Boolean(allowHeroSwitch);
     this.playerLabel = playerLabel;
     this.nextCtaLabel = nextCtaLabel;
     this.durationSec = durationSec;
@@ -182,6 +192,21 @@ export class InteractiveTutorial {
     else bodyHtml = this._renderStepControls();
 
     const isLast = this.step === tabs.length - 1;
+    const closeLabel = this.durationSec > 0 ? 'Пропустить' : 'Закрыть';
+    const heroSwitcherHtml = this.allowHeroSwitch
+      ? `
+        <div class="tut-hero-switcher" role="group" aria-label="Выбор героя для просмотра">
+          ${HERO_LIST.map(
+            (h) => `
+              <button type="button" class="tut-hero-chip ${h.id === hero.id ? 'active' : ''}" data-tut-hero="${h.id}">
+                <img src="${h.portraitUrl}" alt="${escapeHtml(h.name)}" />
+                <span>${escapeHtml(h.name)}</span>
+              </button>
+            `
+          ).join('')}
+        </div>
+      `
+      : '';
 
     this.cardEl.innerHTML = `
       <div class="tut-header">
@@ -199,7 +224,7 @@ export class InteractiveTutorial {
               ? `<span id="tut-timer-pill" class="tut-timer-pill ${this.remainingSec <= 10 ? 'urgent' : ''}">${formatTimer(this.remainingSec)}</span>`
               : ''
           }
-          <button type="button" class="btn btn-ghost btn-sm tut-skip-btn" data-tut-skip>Пропустить</button>
+          <button type="button" class="btn btn-ghost btn-sm tut-skip-btn" data-tut-skip>${closeLabel}</button>
         </div>
       </div>
 
@@ -208,6 +233,8 @@ export class InteractiveTutorial {
           ? `<div class="tut-progress-track"><div id="tut-progress-fill" class="tut-progress-fill" style="width:${pct}%"></div></div>`
           : ''
       }
+
+      ${heroSwitcherHtml}
 
       <div class="tut-tabs" role="tablist">
         ${tabs
@@ -258,9 +285,14 @@ export class InteractiveTutorial {
       })
       .join('');
 
+    const leadHtml =
+      this.durationSec > 0
+        ? 'У вас есть <strong>1 минута</strong>, чтобы изучить правила, скиллы и карты CP. Можно пропустить в любой момент.'
+        : 'Изучите правила боя, <strong>скиллы всех 4 героев</strong> и карты CP. Переключайте героя сверху, чтобы проверить его кости и умения.';
+
     return `
       <div class="tut-section-lead">
-        У вас есть <strong>1 минута</strong>, чтобы изучить правила, скиллы и карты CP. Можно пропустить в любой момент.
+        ${leadHtml}
       </div>
       <div class="tut-steps-grid">
         <div class="tut-step-item"><strong>1. До 3 бросков</strong><span>Кидайте 5 кубов и тапайте нужные, чтобы заковать их в цепи перед перебросом.</span></div>
@@ -420,6 +452,16 @@ export class InteractiveTutorial {
         this.step += 1;
         this._render();
       }
+    });
+
+    this.cardEl.querySelectorAll('[data-tut-hero]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextHero = getHeroById(btn.dataset.tutHero);
+        if (!nextHero || nextHero.id === this.hero?.id) return;
+        this.hero = nextHero;
+        this.expandedSkillId = nextHero.skills[0]?.id || null;
+        this._render();
+      });
     });
 
     this.cardEl.querySelectorAll('[data-tut-tab]').forEach((btn) => {

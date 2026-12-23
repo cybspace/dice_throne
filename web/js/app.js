@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.2';
+const APP_VERSION = 'v0.7.3';
 
 class DiceThroneApp {
   constructor() {
@@ -87,6 +87,7 @@ class DiceThroneApp {
       btnModeOnline: document.getElementById('btn-mode-online'),
       btnModeAi: document.getElementById('btn-mode-ai'),
       btnModeHotseat: document.getElementById('btn-mode-hotseat'),
+      btnHomeTutorial: document.getElementById('btn-home-tutorial'),
       inputJoinToken: document.getElementById('input-join-token'),
       btnJoinToken: document.getElementById('btn-join-token'),
       homeChatTables: document.getElementById('home-chat-tables'),
@@ -245,7 +246,9 @@ class DiceThroneApp {
 
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (this.renderer.isEmoteBarOpen()) {
+      if (this.tutorial.isOpen()) {
+        this.tutorial.close(true);
+      } else if (this.renderer.isEmoteBarOpen()) {
         this.renderer.closeEmoteBar();
         this.renderArena();
       } else if (this.inspector.isOpen()) {
@@ -302,22 +305,11 @@ class DiceThroneApp {
           this.chatLobby.stop();
           this.showScreen('arena');
           this.renderArena();
-          const st = this.engine?.getState();
-          const bothReady = this.session?.isBriefingBothReady?.() ?? true;
-          if (st && st.seq <= 2 && !bothReady) {
-            if (!this.isSpectator) {
-              if (!this.briefingActive && !this.waitingForPeerBriefing) {
-                this._startMatchBriefing();
-              }
-            } else if (!this.waitingForPeerBriefing) {
-              this.briefingStartedAt = Date.now();
-              this._startPeerBriefingWait();
-              this.renderArena();
-            }
-          } else {
-            this._clearPeerBriefingWait();
-            this._restartPhaseTimer();
+          this._clearPeerBriefingWait();
+          if (!this.isSpectator) {
+            this.session?.markBriefingReady?.();
           }
+          this._restartPhaseTimer();
         },
         onBriefingState: (info) => {
           if (info.bothReady) {
@@ -380,6 +372,10 @@ class DiceThroneApp {
     this.els.btnModeHotseat.addEventListener('click', () => {
       this.sfx.playClick();
       this.startOfflinePick('hotseat');
+    });
+    this.els.btnHomeTutorial?.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.openHomeTutorial();
     });
 
     this.els.btnJoinToken.addEventListener('click', () => {
@@ -706,7 +702,8 @@ class DiceThroneApp {
     engine.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: p1Hero }));
     this.showScreen('arena');
     this.renderArena();
-    this._startMatchBriefing();
+    this._restartPhaseTimer();
+    this._scheduleAiIfNeeded();
   }
 
   /**
@@ -832,8 +829,21 @@ class DiceThroneApp {
     this.briefingWaitRemainingSec = 0;
   }
 
+  openHomeTutorial() {
+    this.tutorial.open({
+      heroId: HERO_LIST[0]?.id || 'berserker',
+      playerLabel: 'Инструкция и герои',
+      nextCtaLabel: 'Закрыть',
+      durationSec: 0,
+      allowHeroSwitch: true,
+    });
+  }
+
   openTutorialManual() {
-    if (!this.engine) return;
+    if (!this.engine) {
+      this.openHomeTutorial();
+      return;
+    }
     const st = this.engine.getState();
     const persp = this._currentPerspective(st);
     const heroId = st.players[persp]?.heroId;
@@ -843,6 +853,7 @@ class DiceThroneApp {
       playerLabel: `${this.playerNames[persp] || 'Игрок'} · Справка`,
       nextCtaLabel: 'Вернуться в бой',
       durationSec: 0,
+      allowHeroSwitch: true,
     });
   }
 

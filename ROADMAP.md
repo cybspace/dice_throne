@@ -1,6 +1,6 @@
 # ROADMAP.md — Дорожная карта `DICE THRONE: ДУЭЛИ`
 
-> **Текущая версия:** `v0.7.2` · **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [GEMINI.md](./GEMINI.md)
+> **Текущая версия:** `v0.7.3` · **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [GEMINI.md](./GEMINI.md)
 >
 > Здесь ведутся **только нереализованные задачи** будущих релизов. Всё реализованное описано в [GAME_DESIGN.md](./GAME_DESIGN.md) и [ARCHITECTURE.md](./ARCHITECTURE.md). Когда все пункты будут выполнены, список очищается.
 
