@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.6.1` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.6.2` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -98,7 +98,8 @@ web/js/
   - **Без `cache.addAll()`:** `install` скачивает каждый файл через `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` и кладёт под чистым ключом, гарантируя атомарный свежий снапшот в обход HTTP-кэша WebView/CDN.
   - Навигация (`req.mode === 'navigate'`) всегда качает свежий `./index.html?_swv=<timestamp>` с `{ cache: 'no-store' }` (обновляя ключи `./index.html` и `./`), с офлайн fallback на `CACHE_NAME`.
   - Код: `Network-First` с `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` (таймаут `4500 мс`) + офлайн fallback `caches.match(req, { ignoreSearch: true })`. Арт/аудио: `Cache-First`. Cross-origin и WSS — строгий bypass.
-  - `forceHardRefresh()` (`app.js`, кнопки `#btn-home-refresh`, `#btn-menu-refresh`, `#btn-update-reload`): очищает `caches`, разрегистрирует SW и перезагружает страницу с `?_r=<timestamp>`; при старте `_stripRefreshParamFromUrl()` убирает `?_r` из адресной строки; `controllerchange` делает `reload()` только при обновлении со старого контроллера (`hadController === true`).
+  - Регистрация SW идёт с версионированным URL `./sw.js?v=<APP_VERSION>`, исключая подхват старого `sw.js` из HTTP-кэша WebView (`max-age=600` GitHub Pages).
+  - `forceHardRefresh()` (`app.js`, кнопки `#btn-home-refresh`, `#btn-menu-refresh`, `#btn-update-reload`) и `_warmHttpShellCacheOnce()`: очищают `caches`, разрегистрируют старый SW, **перезаписывают HTTP-кэш WebView для чистых URL `./`, `./index.html` и `./sw.js` через `{ cache: 'reload' }`** (чтобы повторное открытие Mini App никогда не откатывалось на старую версию) и перезагружают страницу с `?_r=<timestamp>`. Дополнительно `init()` сверяет `assets/manifest.json#appVersion` с `APP_VERSION` и при расхождении запускает однократное автообновление (`sessionStorage`-guard).
 - **CI/CD (`.github/workflows/deploy-pages.yml`):** 2-job pipeline на пуш в `main` — `build` (`verify_project.py` → `configure-pages@v5` → `upload-pages-artifact@v5` из `web/`) → `deploy` (`deploy-pages@v5`).
 
 ---

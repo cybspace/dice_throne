@@ -18,22 +18,21 @@ export class AssetStore {
     return `${path}${sep}v=${encodeURIComponent(version)}`;
   }
 
-  async _fetchFreshOrCached(url) {
+  async _fetchFreshOrCached(freshUrl, fallbackUrl = freshUrl) {
     try {
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetch(freshUrl, { cache: 'no-store' });
       if (res && res.ok) return res;
     } catch {
       // Offline PWA fallback -> let Service Worker serve from cache
     }
-    return fetch(url);
+    return fetch(fallbackUrl);
   }
 
   async init(version = '') {
     if (this.loaded) return;
     try {
-      const mRes = await this._fetchFreshOrCached(
-        this._withVersion('./assets/manifest.json', version)
-      );
+      const manifestFreshUrl = `./assets/manifest.json?v=${encodeURIComponent(version || '0')}&_t=${Date.now()}`;
+      const mRes = await this._fetchFreshOrCached(manifestFreshUrl, './assets/manifest.json');
       if (mRes && mRes.ok) {
         this.manifest = await mRes.json();
       }
@@ -41,7 +40,10 @@ export class AssetStore {
 
       const spriteEntry = items.find((a) => a.type === 'svg-sprite');
       const spritePath = spriteEntry ? spriteEntry.path : './assets/icons/sprite.svg';
-      const sRes = await this._fetchFreshOrCached(this._withVersion(spritePath, version));
+      const sRes = await this._fetchFreshOrCached(
+        this._withVersion(spritePath, version),
+        spritePath
+      );
       if (sRes && sRes.ok) {
         const svgText = await sRes.text();
         let host = document.getElementById('svg-sprite-host');

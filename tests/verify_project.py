@@ -86,6 +86,13 @@ def check_versions() -> None:
         if f"{cache_var} = '{prefix}{ver}'" not in sw_text and f'{cache_var} = "{prefix}{ver}"' not in sw_text:
             fail(f"web/sw.js {cache_var} does not match {prefix}{ver}")
 
+    am_data = json.loads((WEB / "assets" / "manifest.json").read_text(encoding="utf-8"))
+    if am_data.get("appVersion") != ver:
+        fail(f"web/assets/manifest.json appVersion ({am_data.get('appVersion')!r}) does not match {ver!r}")
+
+    if "./sw.js?v=" not in app_src:
+        fail("web/js/app.js must register versioned ./sw.js?v=... to avoid stale SW HTTP cache in WebView")
+
     for doc_name in ("GEMINI.md", "GAME_DESIGN.md", "ARCHITECTURE.md", "ROADMAP.md"):
         doc_path = ROOT / doc_name
         if not doc_path.is_file():
@@ -95,7 +102,7 @@ def check_versions() -> None:
         if f"`{ver}`" not in header:
             fail(f"{doc_name} header version does not match `{ver}`")
 
-    ok(f"Synchronized version validated ({ver} across app.js, index.html, sw.js, and 4 .md docs)")
+    ok(f"Synchronized version validated ({ver} across app.js, index.html, sw.js, assets/manifest.json, and 4 .md docs)")
 
 
 def check_manifest() -> None:

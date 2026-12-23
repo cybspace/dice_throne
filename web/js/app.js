@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.6.1';
+const APP_VERSION = 'v0.6.2';
 
 class DiceThroneApp {
   constructor() {
@@ -183,8 +183,28 @@ class DiceThroneApp {
   }
 
   async init() {
-    this._stripRefreshParamFromUrl();
+    const cameFromRefresh = this._stripRefreshParamFromUrl();
     await this.assets.init(APP_VERSION);
+
+    // Self-heal if WebView served a stale cached index.html while server has a newer appVersion
+    const serverVer = this.assets.manifest?.appVersion;
+    if (serverVer && serverVer !== APP_VERSION) {
+      const guardKey = `dtl_auto_upgraded_${serverVer}`;
+      let alreadyTried = false;
+      try {
+        alreadyTried = sessionStorage.getItem(guardKey) === '1';
+        if (!alreadyTried) sessionStorage.setItem(guardKey, '1');
+      } catch {
+        // ignore restricted sessionStorage
+      }
+      if (!alreadyTried) {
+        await this.forceHardRefresh();
+        return;
+      }
+    }
+
+    // Overwrite WebView HTTP disk cache for clean './' URL once per release so reopening never rolls back
+    this._warmHttpShellCacheOnce(cameFromRefresh);
 
     const unlockOnce = () => {
       this.sfx.unlock();
@@ -383,16 +403,55 @@ class DiceThroneApp {
       if (url.searchParams.has('_r')) {
         url.searchParams.delete('_r');
         window.history.replaceState(null, '', url.toString());
+        return true;
       }
     } catch {
       // ignore history errors in restricted WebViews
     }
+    return false;
   }
 
-  /** Clear SW caches + unregister stale SW + reload with cache-busting query param (works in Telegram WebView). */
+  /**
+   * Overwrite browser/WebView HTTP disk cache for clean entry URLs (`./`, `./index.html`, `./sw.js`)
+   * using `{ cache: 'reload' }` (unlike `no-store`, `reload` replaces stale max-age=600 entries).
+   */
+  async _refreshHttpShellCache() {
+    try {
+      await Promise.allSettled([
+        fetch('./', { cache: 'reload' }),
+        fetch('./index.html', { cache: 'reload' }),
+        fetch('./sw.js', { cache: 'reload' }),
+      ]);
+    } catch {
+      // ignore offline errors
+    }
+  }
+
+  _warmHttpShellCacheOnce(force = false) {
+    const key = 'dtl_http_warmed_ver';
+    try {
+      if (!force && localStorage.getItem(key) === APP_VERSION) return;
+    } catch {
+      // ignore storage errors
+    }
+    this._refreshHttpShellCache().then(() => {
+      try {
+        localStorage.setItem(key, APP_VERSION);
+      } catch {
+        // ignore storage errors
+      }
+    });
+  }
+
+  /** Clear SW caches + unregister stale SW + overwrite HTTP shell cache + reload (works in Telegram WebView). */
   async forceHardRefresh() {
     this.showToast('Обновляем игру...');
     try {
+      try {
+        localStorage.removeItem('dtl_http_warmed_ver');
+      } catch {
+        // ignore storage errors
+      }
       if ('caches' in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
@@ -401,6 +460,7 @@ class DiceThroneApp {
         const regs = await navigator.serviceWorker.getRegistrations();
         await Promise.all(regs.map((r) => r.unregister()));
       }
+      await this._refreshHttpShellCache();
     } catch {
       // ignore storage/SW errors
     }
@@ -1341,7 +1401,7 @@ class DiceThroneApp {
     if (!('serviceWorker' in navigator)) return;
     const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker
-      .register('./sw.js', { updateViaCache: 'none' })
+      .register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`, { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
 
