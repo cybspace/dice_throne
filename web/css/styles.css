@@ -634,7 +634,7 @@ body {
 .vs-header {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
   gap: 0;
   align-items: stretch;
   height: 76px;
@@ -708,8 +708,8 @@ body {
 .portrait-frame {
   position: relative;
   z-index: 5;
-  width: 66px;
-  height: 74px;
+  width: 60px;
+  height: 70px;
   align-self: center;
   flex-shrink: 0;
   background: #120e0d;
@@ -842,22 +842,21 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  padding: 16px 18px 0 7px;
+  padding: 15px 10px 0 6px;
 }
 
 .player-card.right .player-info {
-  padding: 16px 7px 0 18px;
+  padding: 15px 6px 0 10px;
   align-items: flex-end;
 }
 
 .player-name {
   font-family: var(--font-ui);
-  font-size: 13.5px;
-  font-weight: 900;
-  line-height: 1.05;
-  color: #f0e3c8;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #f2e5c9;
+  letter-spacing: 0.01em;
   text-shadow: 0 1.5px 2px #0b0807;
   white-space: nowrap;
   overflow: hidden;
@@ -1013,7 +1012,7 @@ body {
 .vs-center {
   position: relative;
   z-index: 7;
-  width: 74px;
+  width: 64px;
   height: 76px;
   display: flex;
   align-items: center;
@@ -2919,8 +2918,8 @@ body {
   .portrait-frame { width: 54px; height: 64px; }
   .portrait-status-badge { width: 15px; height: 15px; font-size: 10px; }
   .portrait-status-count { min-width: 10px; height: 10px; font-size: 7.5px; line-height: 8px; }
-  .player-info { padding: 15px 10px 0 6px; }
-  .player-card.right .player-info { padding: 15px 6px 0 10px; }
+  .player-info { padding: 14px 7px 0 5px; }
+  .player-card.right .player-info { padding: 14px 5px 0 7px; }
   .player-name { font-size: 11px; }
   .hp-bar-track { height: 14px; }
   .hp-bar-text { font-size: 9.5px; }

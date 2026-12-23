@@ -266,7 +266,6 @@ export class SceneRenderer {
     if (!selfHero || !oppHero) return;
 
     const expectedActor = getExpectedActor(state);
-    const showNick = mode === 'online' || selfHero.id === oppHero.id;
 
     this.els.spectatorPill.classList.toggle('visible', Boolean(isSpectator));
     if (reconnectInfo && reconnectInfo.visible) {
@@ -283,7 +282,6 @@ export class SceneRenderer {
       name: names[selfIdx],
       isActive: expectedActor === selfIdx,
       side: 'left',
-      showNick,
     });
 
     this._renderPlayerCard(this.els.cardRight, {
@@ -292,7 +290,6 @@ export class SceneRenderer {
       name: names[oppIdx],
       isActive: expectedActor === oppIdx,
       side: 'right',
-      showNick,
     });
 
     const arenaDef = pickArenaForSeed(state.matchSeed);
@@ -441,6 +438,7 @@ export class SceneRenderer {
       cpInner: el.querySelector('.cp-plaque-inner'),
       nickEl: el.querySelector('.player-nick'),
       heroId: null,
+      nameText: '',
       statusSig: '',
       fxSig: '',
     };
@@ -448,7 +446,7 @@ export class SceneRenderer {
     return nodes;
   }
 
-  _renderPlayerCard(el, { player, hero, name, isActive, side, showNick }) {
+  _renderPlayerCard(el, { player, hero, name, isActive, side }) {
     const nodes = this._ensurePlayerCardNodes(el, side);
     el.className = `player-card ${side}${isActive ? ' active-turn' : ''}`;
 
@@ -456,22 +454,20 @@ export class SceneRenderer {
       nodes.heroId = hero.id;
       nodes.portraitImg.src = hero.portraitUrl;
       nodes.portraitImg.alt = hero.name;
-      nodes.nameEl.textContent = hero.name;
+    }
+
+    const displayName = String(name || '').trim() || hero.name;
+    if (nodes.nameText !== displayName) {
+      nodes.nameText = displayName;
+      nodes.nameEl.textContent = displayName;
+      nodes.nameEl.title = `${displayName} (${hero.name})`;
     }
 
     const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
     nodes.hpFill.style.width = `${hpPct}%`;
     nodes.hpText.textContent = `${player.hp}/${player.maxHp}`;
     nodes.cpInner.textContent = `${player.cp} CP`;
-
-    const cleanName = String(name || '').trim();
-    if (showNick && cleanName && cleanName.toLowerCase() !== hero.name.toLowerCase()) {
-      nodes.nickEl.textContent = cleanName;
-      nodes.nickEl.title = cleanName;
-      nodes.nickEl.style.display = '';
-    } else {
-      nodes.nickEl.style.display = 'none';
-    }
+    nodes.nickEl.style.display = 'none';
 
     const fxClasses = [];
     if (player.statuses.burn > 0) fxClasses.push('fx-burn');
