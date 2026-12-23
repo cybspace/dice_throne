@@ -7,6 +7,7 @@
 import { getHeroById } from '../data/heroes.js';
 import { getStatusDef } from '../data/statuses.js';
 import { getCardById, getTotalCardCharges, hasPlayableCard } from '../data/cards.js';
+import { pickArenaForSeed } from '../data/arenas.js';
 import { evaluateSkills } from '../engine/combo-matcher.js';
 import { PHASES, getExpectedActor } from '../engine/actions.js';
 import { svgIcon } from '../assets/asset-store.js';
@@ -45,6 +46,7 @@ export class SceneRenderer {
 
     this.els = {
       arena: document.getElementById('screen-arena'),
+      diceStage: document.querySelector('#screen-arena .dice-stage'),
       cardLeft: document.getElementById('vs-card-left'),
       cardRight: document.getElementById('vs-card-right'),
       bubbleLeft: document.getElementById('emote-bubble-left'),
@@ -292,6 +294,11 @@ export class SceneRenderer {
       side: 'right',
       showNick,
     });
+
+    const arenaDef = pickArenaForSeed(state.matchSeed);
+    if (this.els.diceStage && this.els.diceStage.dataset.arena !== arenaDef.id) {
+      this.els.diceStage.dataset.arena = arenaDef.id;
+    }
 
     this.els.roundLabel.textContent = `РАУНД ${state.roundNumber || 1}`;
     this.updateTimer(timerSample, false);

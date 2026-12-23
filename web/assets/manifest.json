@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "appVersion": "v0.6.5",
+  "appVersion": "v0.7.0",
   "budgetKb": 500,
   "preload": [
     {
@@ -32,7 +32,43 @@
       "id": "arena-tavern",
       "type": "image",
       "path": "./assets/art/arena_tavern.jpg"
+    },
+    {
+      "id": "arena-forge",
+      "type": "image",
+      "path": "./assets/art/arena_forge.jpg"
+    },
+    {
+      "id": "arena-cathedral",
+      "type": "image",
+      "path": "./assets/art/arena_cathedral.jpg"
+    },
+    {
+      "id": "arena-crypt",
+      "type": "image",
+      "path": "./assets/art/arena_crypt.jpg"
     }
   ],
-  "lazy": []
+  "lazy": [
+    {
+      "id": "sfx-dice-1",
+      "type": "audio",
+      "path": "./assets/audio/dice_roll_1.wav"
+    },
+    {
+      "id": "sfx-dice-2",
+      "type": "audio",
+      "path": "./assets/audio/dice_roll_2.wav"
+    },
+    {
+      "id": "sfx-hit-heavy",
+      "type": "audio",
+      "path": "./assets/audio/hit_heavy.wav"
+    },
+    {
+      "id": "sfx-shield-block",
+      "type": "audio",
+      "path": "./assets/audio/shield_block.wav"
+    }
+  ]
 }

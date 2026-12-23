@@ -16,6 +16,7 @@ import { TurnTimer } from './engine/clock.js';
 import { createRoomSpec, decodeRoomToken } from './net/room-codec.js';
 import { WssMultiRelayTransport } from './net/transport-wss.js';
 import { SessionManager } from './net/session-manager.js';
+import { ChatLobbyDirectory } from './net/chat-lobby.js';
 import { ParticleFX } from './render/particles.js';
 import { SceneRenderer } from './render/scene-renderer.js';
 import { SoundEngine } from './audio/sfx.js';
@@ -26,7 +27,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.6.5';
+const APP_VERSION = 'v0.7.0';
 
 class DiceThroneApp {
   constructor() {
@@ -87,6 +88,9 @@ class DiceThroneApp {
       btnModeHotseat: document.getElementById('btn-mode-hotseat'),
       inputJoinToken: document.getElementById('input-join-token'),
       btnJoinToken: document.getElementById('btn-join-token'),
+      homeChatTables: document.getElementById('home-chat-tables'),
+      homeChatTablesStatus: document.getElementById('home-chat-tables-status'),
+      homeChatTablesList: document.getElementById('home-chat-tables-list'),
       homeStats: document.getElementById('home-stats'),
       homeVersion: document.getElementById('home-version'),
       btnHomeRefresh: document.getElementById('btn-home-refresh'),
@@ -185,6 +189,11 @@ class DiceThroneApp {
 
     this.transport = new WssMultiRelayTransport();
     this.session = null;
+    this.chatInstance = null;
+    this.chatLobby = new ChatLobbyDirectory({
+      localUser: { id: this.meta.clientId, name: this.meta.displayName },
+      onUpdate: (tables, status) => this._renderChatTables(tables, status),
+    });
   }
 
   async init() {
@@ -223,7 +232,9 @@ class DiceThroneApp {
       this.meta.clientId = tgInfo.user.id;
       this.meta.displayName = tgInfo.user.name;
       this.saveStore.saveMeta(this.meta);
+      this.chatLobby.setLocalUser({ id: this.meta.clientId, name: this.meta.displayName });
     }
+    this.chatInstance = tgInfo.chatInstance || null;
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.mode === 'online') {
@@ -271,7 +282,12 @@ class DiceThroneApp {
         onNetStatus: () => {
           if (this.screens.arena.classList.contains('active')) this.renderArena();
         },
-        onLobbyUpdate: (info) => this.lobbyUI.render(info),
+        onLobbyUpdate: (info) => {
+          this.lobbyUI.render(info);
+          if (info.playersMeta?.[1]) {
+            this.chatLobby.stopAdvertising();
+          }
+        },
         onEngineReady: (engine, meta) => {
           this.localActor = meta.localActor ?? 0;
           this.isSpectator = meta.role === 'Spectator';
@@ -282,6 +298,7 @@ class DiceThroneApp {
           this._attachEngine(engine);
         },
         onMatchLive: () => {
+          this.chatLobby.stop();
           this.showScreen('arena');
           this.renderArena();
           const st = this.engine?.getState();
@@ -374,6 +391,18 @@ class DiceThroneApp {
         this.showToast('Неверный код комнаты');
         return;
       }
+      this.joinOnlineRoom(spec);
+    });
+
+    this.els.homeChatTablesList?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-join-table-token]');
+      if (!btn) return;
+      const spec = decodeRoomToken(btn.dataset.joinTableToken || '');
+      if (!spec) {
+        this.showToast('Стол уже недействителен');
+        return;
+      }
+      this.sfx.playClick();
       this.joinOnlineRoom(spec);
     });
 
@@ -507,10 +536,53 @@ class DiceThroneApp {
     this.els.homeStats.textContent = `Побед: ${st.wins} · Поражений: ${st.losses}`;
   }
 
+  _renderChatTables(tables, status) {
+    const box = this.els.homeChatTables;
+    if (!box) return;
+    if (!this.chatInstance) {
+      box.style.display = 'none';
+      return;
+    }
+    box.style.display = 'flex';
+    if (this.els.homeChatTablesStatus) {
+      if (tables.length > 0) {
+        this.els.homeChatTablesStatus.textContent = `активных: ${tables.length}`;
+      } else if (status === 'online' || status === 'local') {
+        this.els.homeChatTablesStatus.textContent = 'онлайн';
+      } else {
+        this.els.homeChatTablesStatus.textContent = 'подключение...';
+      }
+    }
+    if (!this.els.homeChatTablesList) return;
+    if (!tables.length) {
+      this.els.homeChatTablesList.innerHTML =
+        '<div class="chat-tables-empty">Пока нет открытых столов — создайте дуэль выше.</div>';
+      return;
+    }
+    this.els.homeChatTablesList.innerHTML = tables
+      .map((t) => {
+        const preset = getPresetById(t.presetId);
+        return `
+          <div class="chat-table-row">
+            <div class="chat-table-meta">
+              <span class="chat-table-host">${escapeHtml(t.hostName)}</span>
+              <span class="chat-table-preset">${escapeHtml(preset.name)} · ${preset.hp} HP · ${preset.turnSeconds}с</span>
+            </div>
+            <button type="button" class="btn btn-amber btn-sm" data-join-table-token="${escapeHtml(t.token)}">Войти</button>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
   showScreen(name) {
     Object.entries(this.screens).forEach(([k, el]) => {
       el.classList.toggle('active', k === name);
     });
+    if (name === 'home' && this.chatInstance) {
+      this._renderChatTables(this.chatLobby.getTables(), this.chatLobby.status);
+      this.chatLobby.start(this.chatInstance);
+    }
     this.tg.setBackButton(name !== 'home', () => {
       if (this.tutorial.isOpen()) this.tutorial.close(true);
       else if (this.renderer.isEmoteBarOpen()) {
@@ -533,6 +605,7 @@ class DiceThroneApp {
     this.briefingActive = false;
     this.briefingStartedAt = 0;
     this.tutorial.close(false);
+    this.chatLobby.stopAdvertising();
     this.session?.leaveRoom();
     if (this.unsubEngine) {
       this.unsubEngine();
@@ -556,6 +629,7 @@ class DiceThroneApp {
   // =================== OFFLINE (AI / HOTSEAT) ===================
 
   startOfflinePick(mode) {
+    this.chatLobby.stop();
     this.mode = mode;
     this.isSpectator = false;
     this.localActor = 0;
@@ -763,9 +837,14 @@ class DiceThroneApp {
     const spec = createRoomSpec(this.selectedPresetId);
     this.showScreen('lobby');
     await this.session.hostRoom(spec);
+    if (this.chatInstance) {
+      await this.chatLobby.start(this.chatInstance);
+      this.chatLobby.startAdvertising(spec);
+    }
   }
 
   async joinOnlineRoom(spec) {
+    this.chatLobby.stop();
     this.mode = 'online';
     this.unreadChat = 0;
     this.showScreen('lobby');

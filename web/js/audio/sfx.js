@@ -1,8 +1,17 @@
 /**
- * Procedural Web Audio SFX engine for Dice Throne Lite.
- * Zero external audio assets required; handles iOS/Android/Desktop Telegram Mini App
- * gesture unlock, 'interrupted' recovery, iOS AudioSession, and master dynamics limiting.
+ * Hybrid Web Audio SFX engine for Dice Throne Lite.
+ * - Lazily decodes compact 16-bit mono WAV samples (dice clatter, heavy impact, steel block)
+ *   for rich tactile acoustics while seamlessly falling back to procedural Web Audio synthesis.
+ * - Handles iOS/Android/Desktop Telegram Mini App gesture unlock, 'interrupted' recovery,
+ *   iOS AudioSession ('playback'), and master dynamics limiting.
  */
+
+const SAMPLE_URLS = {
+  dice1: './assets/audio/dice_roll_1.wav',
+  dice2: './assets/audio/dice_roll_2.wav',
+  hitHeavy: './assets/audio/hit_heavy.wav',
+  block: './assets/audio/shield_block.wav',
+};
 
 export class SoundEngine {
   constructor() {
@@ -12,6 +21,9 @@ export class SoundEngine {
     this._noiseBuffer = null;
     this._unlocked = false;
     this._resumePromise = null;
+    this.samples = new Map();
+    this._samplesLoading = false;
+    this._lastDiceSample = 0;
     this._bindLifecycle();
   }
 
@@ -47,6 +59,8 @@ export class SoundEngine {
       this._noiseBuffer = null;
       this._unlocked = false;
       this._resumePromise = null;
+      this.samples.clear();
+      this._samplesLoading = false;
 
       try {
         const master = this.ctx.createGain();
@@ -84,6 +98,55 @@ export class SoundEngine {
     }
   }
 
+  /** Lazily fetch and decode optional WAV samples into AudioBuffers (non-blocking, SW-cached). */
+  _preloadSamples(ctx) {
+    if (!ctx || this._samplesLoading || typeof fetch !== 'function') return;
+    this._samplesLoading = true;
+    Object.entries(SAMPLE_URLS).forEach(([key, url]) => {
+      if (this.samples.has(key)) return;
+      fetch(url)
+        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+        .then((arr) => {
+          if (!arr || this.ctx !== ctx || ctx.state === 'closed') return null;
+          return ctx.decodeAudioData(arr);
+        })
+        .then((decoded) => {
+          if (decoded && this.ctx === ctx) {
+            this.samples.set(key, decoded);
+          }
+        })
+        .catch(() => {
+          // Procedural fallback remains active seamlessly
+        });
+    });
+  }
+
+  _playSample(ctx, out, key, { gain = 0.85, rateMin = 0.95, rateMax = 1.05, maxDur = 0 } = {}) {
+    const buf = this.samples.get(key);
+    if (!buf) return false;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const rate = rateMin + Math.random() * (rateMax - rateMin);
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, now);
+    if (maxDur > 0 && maxDur < buf.duration / rate) {
+      const fadeStart = now + Math.max(0.02, maxDur - 0.055);
+      g.gain.setValueAtTime(gain, fadeStart);
+      g.gain.exponentialRampToValueAtTime(0.002, now + maxDur);
+    }
+
+    src.connect(g);
+    g.connect(out);
+    src.start(now);
+    if (maxDur > 0 && maxDur < buf.duration / rate) {
+      src.stop(now + maxDur + 0.01);
+    }
+    return true;
+  }
+
   unlock(fromGesture = false) {
     if (this.muted) return null;
     if (fromGesture) this._configureAudioSession();
@@ -93,6 +156,8 @@ export class SoundEngine {
     if (fromGesture && !this._unlocked) {
       this._playSilentUnlockPulse(ctx);
     }
+
+    this._preloadSamples(ctx);
 
     if (ctx.state === 'running') {
       this._unlocked = true;
@@ -219,37 +284,40 @@ export class SoundEngine {
     });
   }
 
-  /** Realistic wooden/bone dice clatter. */
+  /** Realistic wooden/bone dice clatter (decoded WAV sample with procedural fallback). */
   playDiceRoll(count = 5) {
     this._withContext((ctx, out) => {
-      const now = ctx.currentTime;
       const n = Math.max(1, Math.min(5, count));
-      const noiseBuf = this._getNoiseBuffer(ctx);
+      // Alternate between two clatter samples so consecutive rolls sound organic
+      this._lastDiceSample = this._lastDiceSample === 1 ? 2 : 1;
+      const key = this._lastDiceSample === 1 ? 'dice1' : 'dice2';
+      const usedSample = this._playSample(ctx, out, key, {
+        gain: n <= 2 ? 0.72 : 0.88,
+        rateMin: n <= 2 ? 1.06 : 0.94,
+        rateMax: n <= 2 ? 1.16 : 1.06,
+        maxDur: n === 1 ? 0.16 : n === 2 ? 0.24 : 0,
+      });
+      if (usedSample) return;
 
+      const now = ctx.currentTime;
+      const noiseBuf = this._getNoiseBuffer(ctx);
       for (let i = 0; i < n; i++) {
         const t = now + i * 0.052 + Math.random() * 0.022;
-
-        // Crisp table impact noise burst
         if (noiseBuf) {
           const src = ctx.createBufferSource();
           src.buffer = noiseBuf;
-
           const filter = ctx.createBiquadFilter();
           filter.type = 'bandpass';
           filter.frequency.value = 1150 + Math.random() * 950;
           filter.Q.value = 1.4;
-
           const gain = ctx.createGain();
           gain.gain.setValueAtTime(0.55, t);
           gain.gain.exponentialRampToValueAtTime(0.002, t + 0.062);
-
           src.connect(filter);
           filter.connect(gain);
           gain.connect(out);
           src.start(t);
         }
-
-        // Bone/wood click transient
         const osc = ctx.createOscillator();
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(520 + Math.random() * 340, t);
@@ -289,9 +357,15 @@ export class SoundEngine {
 
   playHit(heavy = false) {
     this._withContext((ctx, out) => {
-      const now = ctx.currentTime;
+      const usedSample = this._playSample(ctx, out, 'hitHeavy', {
+        gain: heavy ? 0.88 : 0.64,
+        rateMin: heavy ? 0.92 : 1.18,
+        rateMax: heavy ? 1.04 : 1.32,
+        maxDur: heavy ? 0 : 0.22,
+      });
+      if (usedSample) return;
 
-      // Body thud (tuned so both desktop & phone speakers reproduce it clearly)
+      const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       osc.type = heavy ? 'sawtooth' : 'triangle';
       osc.frequency.setValueAtTime(heavy ? 240 : 280, now);
@@ -306,7 +380,6 @@ export class SoundEngine {
       osc.start(now);
       osc.stop(now + 0.32);
 
-      // Mid-range impact slap for phone speaker clarity
       const noiseBuf = this._getNoiseBuffer(ctx);
       if (noiseBuf) {
         const src = ctx.createBufferSource();
@@ -351,6 +424,13 @@ export class SoundEngine {
 
   playBlock() {
     this._withContext((ctx, out) => {
+      const usedSample = this._playSample(ctx, out, 'block', {
+        gain: 0.78,
+        rateMin: 0.94,
+        rateMax: 1.07,
+      });
+      if (usedSample) return;
+
       const now = ctx.currentTime;
       [560, 840, 1260].forEach((freq, idx) => {
         const osc = ctx.createOscillator();

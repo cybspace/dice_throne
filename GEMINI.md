@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы над проектом
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.6.5`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.7.0`
 
 ---
 
@@ -20,14 +20,15 @@
 
 | Задача / область | Где искать |
 | :--- | :--- |
-| Конфиги героев, скиллов, эмоций, пресетов, карт `CP`, статусов | `web/js/data/` (`heroes.js`, `presets.js`, `cards.js`, `statuses.js`) |
+| Конфиги героев, скиллов, эмоций, пресетов, карт `CP`, статусов, арен | `web/js/data/` (`heroes.js`, `presets.js`, `cards.js`, `statuses.js`, `arenas.js`) |
 | Игровая логика, фазы, комбо-матчер, RNG, таймер, AI-бот | `web/js/engine/` (`game-engine.js`, `actions.js`, `combo-matcher.js`, `rng.js`, `commit-reveal.js`, `clock.js`, `ai-bot.js`) |
-| Онлайн 1v1, `startapp`, AES-GCM, MQTT/WSS, Reconnect | `web/js/net/` (`room-codec.js`, `crypto-room.js`, `transport-wss.js`, `session-manager.js`) |
+| Онлайн 1v1, `startapp`, AES-GCM, MQTT/WSS, Reconnect, лобби чата | `web/js/net/` (`room-codec.js`, `crypto-room.js`, `transport-wss.js`, `session-manager.js`, `chat-lobby.js`) |
 | Разметка, тема и стили Dark Grimoire (`9:16`, 3D-кубы) | `web/index.html`, `web/css/tokens.css`, `web/css/styles.css` |
 | Отрисовка арены, 3D-кубов, витрин защиты/карт и Canvas 2D FX | `web/js/render/scene-renderer.js`, `web/js/render/particles.js` |
 | Инспектор/Книга/Карты CP, онлайн-лобби, 60с инструктаж | `web/js/ui/card-inspector.js`, `web/js/ui/duel-lobby.js`, `web/js/ui/tutorial.js`, `web/js/ui/dom-utils.js` |
 | Оркестратор, TMA Bridge, звук, ассеты, сохранение | `web/js/app.js`, `platform/telegram.js`, `audio/sfx.js`, `assets/asset-store.js`, `storage/save-store.js` |
-| Спрайты, портреты, фон стола, PWA-манифест и SW | `web/assets/icons/sprite.svg`, `web/assets/art/`, `web/assets/manifest.json`, `web/manifest.webmanifest`, `web/sw.js` |
+| Спрайты, портреты, фоны арен, WAV-сэмплы, PWA-манифест и SW | `web/assets/icons/sprite.svg`, `web/assets/art/`, `web/assets/audio/`, `web/assets/manifest.json`, `web/manifest.webmanifest`, `web/sw.js` |
+| Опциональный stateless-вебхук Telegram (`/duel`, inline `@bot`) | `webhook/` (`worker.js`, `wrangler.toml`, `README.md`) |
 | Верификатор, автоподъём версий, тесты и CI-деплой на Pages | `tests/verify_project.py`, `scripts/bump_version.py`, `web/test.html`, `web/tests/engine.test.js`, `.github/workflows/deploy-pages.yml` |
 
 ---
@@ -68,5 +69,5 @@
   python tests/verify_project.py
   ```
 - **Ревизия документации (SSOT):** перед коммитом/пушем проверить, что все изменения правил/UX/архитектуры отражены в `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md` и `GEMINI.md`.
-- **Браузерные автотесты (`web/test.html`, 21/21 / 11 сьютов):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
+- **Браузерные автотесты (`web/test.html`, 23/23 / 13 сьютов):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
 - **Деплой:** пуш в `main` автоматически запускает публикацию на GitHub Pages через `.github/workflows/deploy-pages.yml`.

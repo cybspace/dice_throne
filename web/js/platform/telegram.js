@@ -69,9 +69,10 @@ export class TelegramBridge {
   }
 
   async init({ onDeactivated, onActivated } = {}) {
-    // Also read fallback `?startapp=` or `?room=` from standard browser URL
+    // Also read fallback `?startapp=` and optional `?chat=` (for browser testing of chat_instance lobby)
     const urlParams = new URLSearchParams(window.location.search);
     this.startParam = urlParams.get('startapp') || urlParams.get('tgWebAppStartParam') || null;
+    this.chatInstance = urlParams.get('chat') || null;
 
     if (detectTelegramEnv()) {
       if (!window.Telegram || !window.Telegram.WebApp) {
@@ -110,7 +111,9 @@ export class TelegramBridge {
     if (unsafe.start_param) {
       this.startParam = unsafe.start_param;
     }
-    this.chatInstance = unsafe.chat_instance || null;
+    if (unsafe.chat_instance) {
+      this.chatInstance = unsafe.chat_instance;
+    }
     this.chatType = unsafe.chat_type || null;
 
     if (unsafe.user) {

@@ -9,8 +9,8 @@
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.6.5';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.6.5';
+const CACHE_NAME = 'dtl-code-v0.7.0';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.0';
 const NETWORK_TIMEOUT_MS = 4500;
 
 const VERSION_NUM = CACHE_NAME.replace(/^dtl-code-v/, '');
@@ -26,6 +26,13 @@ const PRECACHE_ASSETS = [
   './assets/art/portrait_pyromancer.jpg',
   './assets/art/portrait_shadow.jpg',
   './assets/art/arena_tavern.jpg',
+  './assets/art/arena_forge.jpg',
+  './assets/art/arena_cathedral.jpg',
+  './assets/art/arena_crypt.jpg',
+  './assets/audio/dice_roll_1.wav',
+  './assets/audio/dice_roll_2.wav',
+  './assets/audio/hit_heavy.wav',
+  './assets/audio/shield_block.wav',
   './icons/icon.svg',
   './css/tokens.css',
   './css/styles.css',
@@ -34,6 +41,7 @@ const PRECACHE_ASSETS = [
   './js/data/statuses.js',
   './js/data/cards.js',
   './js/data/heroes.js',
+  './js/data/arenas.js',
   './js/assets/asset-store.js',
   './js/engine/rng.js',
   './js/engine/commit-reveal.js',
@@ -46,6 +54,7 @@ const PRECACHE_ASSETS = [
   './js/net/crypto-room.js',
   './js/net/transport-wss.js',
   './js/net/session-manager.js',
+  './js/net/chat-lobby.js',
   './js/render/particles.js',
   './js/render/scene-renderer.js',
   './js/audio/sfx.js',

@@ -177,16 +177,29 @@ def check_asset_manifest() -> None:
         return
     data = json.loads(am_path.read_text(encoding="utf-8"))
     budget_kb = data.get("budgetKb", 500)
-    total_bytes = 0
+    preload_bytes = 0
     for item in data.get("preload", []):
         rel = item.get("path", "").lstrip("./")
         p = WEB / rel
         if not p.is_file() or p.stat().st_size == 0:
             fail(f"Asset manifest preload entry missing/empty: {rel}")
         else:
-            total_bytes += p.stat().st_size
-    if total_bytes > budget_kb * 1024:
-        fail(f"Preload asset budget exceeded: {total_bytes / 1024:.1f} KB > {budget_kb} KB")
+            preload_bytes += p.stat().st_size
+    if preload_bytes > budget_kb * 1024:
+        fail(f"Preload asset budget exceeded: {preload_bytes / 1024:.1f} KB > {budget_kb} KB")
+
+    lazy_bytes = 0
+    for item in data.get("lazy", []):
+        rel = item.get("path", "").lstrip("./")
+        p = WEB / rel
+        if not p.is_file() or p.stat().st_size == 0:
+            fail(f"Asset manifest lazy entry missing/empty: {rel}")
+        else:
+            lazy_bytes += p.stat().st_size
+    if preload_bytes + lazy_bytes > budget_kb * 1024:
+        fail(
+            f"Total asset budget exceeded: {(preload_bytes + lazy_bytes) / 1024:.1f} KB > {budget_kb} KB"
+        )
 
     # Validate sprite.svg XML and verify every icon/crestIcon referenced in js/data/*.js exists
     sprite_path = WEB / "assets" / "icons" / "sprite.svg"
@@ -204,7 +217,9 @@ def check_asset_manifest() -> None:
                 if icon_id not in symbol_ids:
                     fail(f"Missing SVG symbol #{icon_id} referenced in {data_js.relative_to(ROOT)}")
 
-    ok(f"assets/manifest.json & sprite.svg validated ({total_bytes / 1024:.1f} KB / {budget_kb} KB, {len(symbol_ids)} symbols)")
+    ok(
+        f"assets/manifest.json & sprite.svg validated (preload {preload_bytes / 1024:.1f} KB + lazy {lazy_bytes / 1024:.1f} KB = {(preload_bytes + lazy_bytes) / 1024:.1f} KB / {budget_kb} KB, {len(symbol_ids)} symbols)"
+    )
 
 
 def check_html_and_ids() -> None:

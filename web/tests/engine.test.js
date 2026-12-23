@@ -5,6 +5,7 @@
  */
 
 import { HEROES, HERO_LIST } from '../js/data/heroes.js';
+import { ARENA_LIST, pickArenaForSeed } from '../js/data/arenas.js';
 import {
   evaluateDefense,
   evaluateSkills,
@@ -20,6 +21,7 @@ import { TurnTimer } from '../js/engine/clock.js';
 import { createRoomSpec, decodeRoomToken, encodeRoomToken } from '../js/net/room-codec.js';
 import { RoomCrypto } from '../js/net/crypto-room.js';
 import { SessionManager } from '../js/net/session-manager.js';
+import { ChatLobbyDirectory, deriveChatLobbyChannel } from '../js/net/chat-lobby.js';
 import { parseMqttStream } from '../js/net/transport-wss.js';
 
 const results = [];
@@ -579,6 +581,117 @@ export async function runAllTests() {
     assertEq(r2.remaining.length, 0, 'No leftover bytes after reassembly');
     assertEq(r2.packets[0].topic, topic, 'Reassembled topic matches');
     assertEq(r2.packets[0].payload, payload, 'Reassembled payload matches');
+  });
+
+  // 12. Deterministic arena selection by matchSeed (identical table for both players)
+  await test('Arenas: pickArenaForSeed is deterministic and covers all 4 themed tables', () => {
+    assertEq(ARENA_LIST.length, 4, '4 themed arenas registered');
+    const a1 = pickArenaForSeed(123456789);
+    const a2 = pickArenaForSeed(123456789);
+    assertEq(a1.id, a2.id, 'Same matchSeed always yields identical arena for P1 & P2');
+
+    const seen = new Set();
+    for (let s = 1; s <= 64; s++) {
+      seen.add(pickArenaForSeed(s).id);
+    }
+    assertEq(seen.size, 4, 'Seeds distribute across all 4 arenas');
+  });
+
+  // 13. Group chat_instance open-table directory (ChatLobbyDirectory)
+  await test('ChatLobbyDirectory: isolated chat_instance channel, advert/query/close & token validation', async () => {
+    const chA = deriveChatLobbyChannel('chat_group_alpha');
+    const chB = deriveChatLobbyChannel('chat_group_beta');
+    assert(chA && chB, 'Channels derived for valid chat_instance');
+    assert(chA.roomId !== chB.roomId, 'Different groups get different opaque roomIds');
+    assert(chA.roomKeyHex !== chB.roomKeyHex, 'Different groups get different AES keys');
+    assertEq(deriveChatLobbyChannel(''), null, 'Empty chat_instance rejected');
+
+    // In-memory encrypted bus shared by two peers in the same group
+    const peers = new Set();
+    function makeMockLobbyTransport() {
+      let crypto = null;
+      let roomId = null;
+      const msgL = new Set();
+      const statusL = new Set();
+      const node = {
+        onMessage: (cb) => {
+          msgL.add(cb);
+          return () => msgL.delete(cb);
+        },
+        onStatus: (cb) => {
+          statusL.add(cb);
+          return () => statusL.delete(cb);
+        },
+        async connect(spec) {
+          roomId = spec.roomId;
+          crypto = new RoomCrypto(spec.roomKeyHex);
+          peers.add(node);
+          statusL.forEach((cb) => cb({ status: 'online', connectedRelays: 1 }));
+        },
+        async send(env) {
+          if (!crypto) return;
+          const raw = await crypto.encrypt(env);
+          for (const p of peers) {
+            if (p !== node && p._roomId() === roomId) {
+              p._deliver(raw);
+            }
+          }
+        },
+        close() {
+          peers.delete(node);
+          crypto = null;
+        },
+        _roomId: () => roomId,
+        async _deliver(raw) {
+          if (!crypto) return;
+          const env = await crypto.decrypt(raw);
+          if (env) msgL.forEach((cb) => cb(env));
+        },
+      };
+      return node;
+    }
+
+    let guestTables = [];
+    const hostDir = new ChatLobbyDirectory({
+      transport: makeMockLobbyTransport(),
+      localUser: { id: 'u_host', name: 'Хост' },
+    });
+    const guestDir = new ChatLobbyDirectory({
+      transport: makeMockLobbyTransport(),
+      localUser: { id: 'u_guest', name: 'Гость' },
+      onUpdate: (tables) => {
+        guestTables = tables;
+      },
+    });
+
+    await hostDir.start('chat_group_alpha');
+    const room = createRoomSpec('blitz');
+    hostDir.startAdvertising(room);
+
+    await guestDir.start('chat_group_alpha');
+    await new Promise((r) => setTimeout(r, 40));
+
+    assertEq(guestTables.length, 1, 'Guest discovers host open table via TABLE_QUERY/ADVERT');
+    assertEq(guestTables[0].roomId, room.roomId, 'Discovered roomId matches');
+    assertEq(guestTables[0].presetId, 'blitz', 'Discovered preset matches');
+    assertEq(guestTables[0].hostName, 'Хост', 'Discovered hostName matches');
+    assertEq(hostDir.getTables().length, 0, 'Host does not list its own table');
+
+    // Forged/invalid token advert must be ignored
+    guestDir._onEnvelope({
+      roomId: chA.roomId,
+      senderId: 'u_evil',
+      type: 'TABLE_ADVERT',
+      table: { roomId: 'deadbeef', token: 'invalid!token', hostId: 'u_evil', hostName: 'Evil' },
+    });
+    assertEq(guestDir.getTables().length, 1, 'Invalid token advert rejected');
+
+    hostDir.stopAdvertising();
+    await new Promise((r) => setTimeout(r, 40));
+    assertEq(guestDir.getTables().length, 0, 'TABLE_CLOSED removes table from guest list');
+
+    hostDir.stop();
+    guestDir.stop();
   });
 
   return results;
