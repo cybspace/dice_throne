@@ -182,12 +182,17 @@ export function scoreSkillEffect(skill, effect) {
   score += (effect.heal || 0) * 1.15;
   score += (effect.gainCp || 0) * 1.4;
   if (effect.targetStatus) {
-    if (effect.targetStatus.id === 'bleed') score += 3.1;
-    if (effect.targetStatus.id === 'burn') score += 2.9;
+    const st = effect.targetStatus.stacks || 1;
+    if (effect.targetStatus.id === 'bleed') score += 3.1 * st;
+    if (effect.targetStatus.id === 'burn') score += 2.9 * st;
+    if (effect.targetStatus.id === 'poison') score += 2.6 * st;
   }
   if (effect.selfStatus) {
+    const st = effect.selfStatus.stacks || 1;
     if (effect.selfStatus.id === 'armor') score += 3.2;
-    if (effect.selfStatus.id === 'enraged') score += 2.3 * (effect.selfStatus.stacks || 1);
+    if (effect.selfStatus.id === 'enraged') score += 2.3 * st;
+    if (effect.selfStatus.id === 'fire_mastery') score += 2.1 * st;
+    if (effect.selfStatus.id === 'evasive') score += 2.7 * st;
   }
   return score;
 }
@@ -249,6 +254,7 @@ export function evaluateDefense(hero, defenseDice) {
   let counter = 0;
   let heal = 0;
   let cp = 0;
+  const selfStatuses = [];
   const breakdown = [];
 
   for (const val of defenseDice) {
@@ -262,6 +268,9 @@ export function evaluateDefense(hero, defenseDice) {
     counter += c;
     heal += h;
     cp += gcp;
+    if (rule.selfStatus) {
+      selfStatuses.push({ ...rule.selfStatus });
+    }
     breakdown.push({
       value: val,
       symbol: face.symbol,
@@ -270,8 +279,9 @@ export function evaluateDefense(hero, defenseDice) {
       counter: c,
       heal: h,
       cp: gcp,
+      selfStatus: rule.selfStatus || null,
     });
   }
 
-  return { block, counter, heal, cp, breakdown };
+  return { block, counter, heal, cp, selfStatuses, breakdown };
 }

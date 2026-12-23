@@ -292,6 +292,19 @@ export class GameEngine {
       }
     }
 
+    // Upkeep DoT 3: Poison (1 dmg per stack, persistent — never decays on its own)
+    if (player.statuses.poison > 0) {
+      const dmg = player.statuses.poison;
+      player.hp = Math.max(0, player.hp - dmg);
+      this.state.players[1 - pIdx].stats.damageDealt += dmg;
+      this._pushLog(`${hero.name} теряет ${dmg} HP от Яда.`, 'debuff');
+      this._emit('UPKEEP_DOT', { actor: pIdx, status: 'poison', damage: dmg });
+      if (player.hp <= 0) {
+        this._finishMatch(1 - pIdx, false, 'DOT_KO');
+        return;
+      }
+    }
+
     this.state.phase = PHASES.OFFENSE_ROLL;
     this._emit('TURN_STARTED', {
       activePlayer: pIdx,
@@ -575,6 +588,8 @@ export class GameEngine {
       rawDamage: 0,
       blocked: 0,
       armorMitigated: 0,
+      evaded: false,
+      evadeRoll: null,
       finalDamage: 0,
       counterDamage: 0,
       attackerHeal: 0,
@@ -599,6 +614,15 @@ export class GameEngine {
           dmg += attacker.statuses.enraged * 2;
           delete attacker.statuses.enraged;
         }
+        if (attacker.statuses.fire_mastery > 0) {
+          const fm = attacker.statuses.fire_mastery;
+          if (eff.consumeFireMastery) {
+            dmg += fm * 2;
+            delete attacker.statuses.fire_mastery;
+          } else {
+            dmg += fm;
+          }
+        }
         summary.rawDamage = dmg;
 
         if (defenseOutcome && !pending.skill.unblockable) {
@@ -606,6 +630,19 @@ export class GameEngine {
           dmg -= blocked;
           summary.blocked = blocked;
           defender.stats.damageBlocked += blocked;
+        }
+
+        // Evasive triggers on incoming non-ultimate attacks (5-6 avoids all damage, consumes 1 stack)
+        if (dmg > 0 && defender.statuses.evasive > 0 && !pending.skill.ultimate) {
+          const evadeRoll = this.rng.nextInt(1, 6);
+          summary.evadeRoll = evadeRoll;
+          defender.statuses.evasive -= 1;
+          if (defender.statuses.evasive <= 0) delete defender.statuses.evasive;
+          if (evadeRoll >= 5) {
+            summary.evaded = true;
+            defender.stats.damageBlocked += dmg;
+            dmg = 0;
+          }
         }
 
         // Armor halves damage UNLESS the skill explicitly ignores armor (Ultimate!)
@@ -637,6 +674,11 @@ export class GameEngine {
         if (defenseOutcome.cp > 0 && defender.hp > 0) {
           defender.cp = Math.min(defender.maxCp, defender.cp + defenseOutcome.cp);
         }
+        if (Array.isArray(defenseOutcome.selfStatuses) && defender.hp > 0) {
+          for (const st of defenseOutcome.selfStatuses) {
+            this._applyStatus(defender, st);
+          }
+        }
       }
 
       if (eff.heal > 0 && attacker.hp > 0) {
@@ -657,7 +699,8 @@ export class GameEngine {
       }
 
       const parts = [];
-      if (summary.finalDamage > 0) parts.push(`${defHero.name} -${summary.finalDamage} HP`);
+      if (summary.evaded) parts.push(`${defHero.name} УКЛОНЕНИЕ (куб ${summary.evadeRoll})`);
+      else if (summary.finalDamage > 0) parts.push(`${defHero.name} -${summary.finalDamage} HP`);
       if (summary.armorMitigated > 0) parts.push(`Броня -${summary.armorMitigated}`);
       if (summary.counterDamage > 0) parts.push(`ответка -${summary.counterDamage} HP`);
       if (summary.attackerHeal > 0) parts.push(`${atkHero.name} +${summary.attackerHeal} HP`);

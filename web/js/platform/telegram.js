@@ -6,6 +6,26 @@
 
 const TG_SDK_URL = 'https://telegram.org/js/telegram-web-app.js';
 
+/**
+ * Registered Telegram Bot & Mini App settings for native Direct Links.
+ * Main Mini App (Bot API 7.10+): https://t.me/<botUsername>?startapp=<token>
+ * Named Mini App (/newapp):      https://t.me/<botUsername>/<appShortName>?startapp=<token>
+ */
+export const TELEGRAM_APP_CONFIG = {
+  botUsername: 'squol_dicethrone_bot',
+  appShortName: '',
+};
+
+function isLocalDevHost() {
+  const host = (window.location.hostname || '').toLowerCase();
+  return (
+    window.location.protocol === 'file:' ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1'
+  );
+}
+
 function detectTelegramEnv() {
   if (window.Telegram && window.Telegram.WebApp) return true;
   if (window.TelegramWebviewProxy) return true;
@@ -147,12 +167,23 @@ export class TelegramBridge {
   }
 
   /**
-   * Build invite URL (uses current static page URL or Telegram Direct Link if configured).
+   * Build invite URL: native Telegram Direct Link on production / inside Telegram,
+   * or local static page URL when testing on localhost/127.0.0.1.
    * @param {string} token
    */
   buildInviteUrl(token) {
+    const encoded = encodeURIComponent(token);
+    const bot = (TELEGRAM_APP_CONFIG.botUsername || '').replace(/^@/, '').trim();
+    const shortName = (TELEGRAM_APP_CONFIG.appShortName || '').trim();
+
+    if (bot && (this.isTelegram || !isLocalDevHost())) {
+      return shortName
+        ? `https://t.me/${bot}/${shortName}?startapp=${encoded}`
+        : `https://t.me/${bot}?startapp=${encoded}`;
+    }
+
     const base = `${window.location.origin}${window.location.pathname}`;
-    return `${base}?startapp=${encodeURIComponent(token)}`;
+    return `${base}?startapp=${encoded}`;
   }
 
   /**

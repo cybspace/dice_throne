@@ -18,6 +18,16 @@
       "path": "./assets/art/portrait_paladin.jpg"
     },
     {
+      "id": "portrait-pyromancer",
+      "type": "image",
+      "path": "./assets/art/portrait_pyromancer.jpg"
+    },
+    {
+      "id": "portrait-shadow",
+      "type": "image",
+      "path": "./assets/art/portrait_shadow.jpg"
+    },
+    {
       "id": "arena-tavern",
       "type": "image",
       "path": "./assets/art/arena_tavern.jpg"

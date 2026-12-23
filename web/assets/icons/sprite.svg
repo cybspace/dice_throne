@@ -93,6 +93,43 @@
     <circle cx="16" cy="16" r="3" fill="#d8cdb8"/>
   </symbol>
 
+  <!-- Pyromancer dice faces -->
+  <symbol id="die-spark" viewBox="0 0 32 32" fill="none">
+    <path d="M16 3.5C20 8.5 23.2 12 23.2 17.5C23.2 22.4 20 26.5 16 27.8C12 26.5 8.8 22.4 8.8 17.5C8.8 12 12 8.5 16 3.5Z" fill="#231c18" stroke="#120d0b" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M16 12C17.8 14.5 18.8 16.5 18.8 18.6C18.8 20.8 17.5 22.4 16 22.4C14.5 22.4 13.2 20.8 13.2 18.6C13.2 16.5 14.2 14.5 16 12Z" fill="#d8cdb8"/>
+  </symbol>
+
+  <symbol id="die-flame" viewBox="0 0 32 32" fill="none">
+    <path d="M17.5 3.5C21.5 7.5 26 11.8 26 18.2C26 23.8 21.6 28 16 28C10.4 28 6 23.8 6 18.2C6 13.8 8.2 10.6 10.6 8.5C10.6 11.4 12.2 12.8 13.5 13.2C12.8 9.2 14.8 6 17.5 3.5Z" fill="#1c1512" stroke="#120d0b" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M16 14C18.4 16.5 20.2 18.6 20.2 21.2C20.2 23.6 18.3 25.4 16 25.4C13.7 25.4 11.8 23.6 11.8 21.2C11.8 18.6 13.6 16.5 16 14Z" fill="#d8cdb8"/>
+    <path d="M16 18.5C17 19.7 17.6 20.8 17.6 21.9C17.6 23 16.9 23.8 16 23.8C15.1 23.8 14.4 23 14.4 21.9C14.4 20.8 15 19.7 16 18.5Z" fill="#1c1512"/>
+  </symbol>
+
+  <symbol id="die-meteor" viewBox="0 0 32 32" fill="none">
+    <path d="M26 5L18.5 12.5M23 4L14 13M27 9L19.5 16.5" stroke="#18120e" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="13" cy="19" r="7.5" fill="#231c18" stroke="#120d0b" stroke-width="2"/>
+    <path d="M10.5 16.5L15 17.5L13.5 22L9.5 20.5Z" fill="#d8cdb8"/>
+  </symbol>
+
+  <!-- Shadow dice faces -->
+  <symbol id="die-dagger" viewBox="0 0 32 32" fill="none">
+    <path d="M25.5 5.5L17.5 19.5L12.5 14.5Z" fill="#231c18" stroke="#120d0b" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M22.5 8.5L15.2 16" stroke="#d8cdb8" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M9.5 13.5L18.5 22.5M12.5 19.5L7 25" stroke="#18120e" stroke-width="3.2" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="die-shadow" viewBox="0 0 32 32" fill="none">
+    <path d="M22 6.5A10.5 10.5 0 1 0 22 25.5A8.2 8.2 0 1 1 22 6.5Z" fill="#231c18" stroke="#120d0b" stroke-width="1.9" stroke-linejoin="round"/>
+    <path d="M19 11.5L20.5 14.8L24 16L20.5 17.2L19 20.5L17.5 17.2L14 16L17.5 14.8Z" fill="#231c18"/>
+  </symbol>
+
+  <symbol id="die-venom" viewBox="0 0 32 32" fill="none">
+    <path d="M16 4C16 4 8 13 8 19.2C8 23.8 11.6 27.5 16 27.5C20.4 27.5 24 23.8 24 19.2C24 13 16 4 16 4Z" fill="#231c18" stroke="#120d0b" stroke-width="1.9" stroke-linejoin="round"/>
+    <circle cx="13.2" cy="18.2" r="1.9" fill="#d8cdb8"/>
+    <circle cx="18.8" cy="18.2" r="1.9" fill="#d8cdb8"/>
+    <path d="M14 23.2H18" stroke="#d8cdb8" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
+
   <!-- ================= INKED IRON CHAINS + PADLOCK OVERLAY ================= -->
   <symbol id="ui-chain-lock" viewBox="0 0 64 64" fill="none">
     <!-- Diagonal heavy iron chains wrapping the cube -->
@@ -166,6 +203,47 @@
     <circle cx="14" cy="14" r="2.6" fill="#ffffff"/>
   </symbol>
 
+  <symbol id="skill-fireball" viewBox="0 0 28 28" fill="none">
+    <path d="M15 3C19 7.2 22 10.5 22 15.8C22 20.4 18.4 24 14 24C9.6 24 6 20.4 6 15.8C6 12.2 8 9.2 10.2 7.4C10.4 10 11.8 11.4 13 11.8C12.2 8.4 13.4 5.4 15 3Z" fill="#f97316" stroke="#160f0d" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M14 13.5C16 15.4 17 17 17 18.8C17 20.5 15.7 21.8 14 21.8C12.3 21.8 11 20.5 11 18.8C11 17 12 15.4 14 13.5Z" fill="#fef08a"/>
+  </symbol>
+
+  <symbol id="skill-inferno" viewBox="0 0 28 28" fill="none">
+    <path d="M6 22C6 15 10 11 14 4C18 11 22 15 22 22C19.5 23.8 16.8 24.5 14 24.5C11.2 24.5 8.5 23.8 6 22Z" fill="#dc2626" stroke="#160f0d" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M10 21.5C10 17 12 14.5 14 10.5C16 14.5 18 17 18 21.5C16.6 22.5 15.3 23 14 23C12.7 23 11.4 22.5 10 21.5Z" fill="#fb923c"/>
+    <circle cx="14" cy="19.5" r="2.2" fill="#fef08a"/>
+  </symbol>
+
+  <symbol id="skill-meteor" viewBox="0 0 28 28" fill="none">
+    <path d="M23 4.5L15 12.5M20 3.5L12 11.5M24.5 8L16.5 16" stroke="#f97316" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="11.5" cy="16.5" r="6.5" fill="#7c2d12" stroke="#160f0d" stroke-width="1.7"/>
+    <path d="M9.5 14.2L13.5 15L12 19L8.5 17.5Z" fill="#facc15"/>
+  </symbol>
+
+  <symbol id="skill-supernova" viewBox="0 0 28 28" fill="none">
+    <path d="M14 2L16.6 9.4L24.5 7.5L18.6 13.6L26 16.5L17.8 18.2L20.5 25.5L14 20.4L7.5 25.5L10.2 18.2L2 16.5L9.4 13.6L3.5 7.5L11.4 9.4Z" fill="#f97316" stroke="#160f0d" stroke-width="1.4" stroke-linejoin="round"/>
+    <circle cx="14" cy="14.5" r="3.6" fill="#fef08a"/>
+  </symbol>
+
+  <symbol id="skill-nightblade" viewBox="0 0 28 28" fill="none">
+    <path d="M22.5 4.5L14.5 18.5L9.5 13.5Z" fill="#c084fc" stroke="#160f0d" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M7.5 12.5L15.5 20.5M10.5 18.5L5.5 23.5" stroke="#e2e8f0" stroke-width="2.3" stroke-linecap="round"/>
+    <path d="M6 6.5A6 6 0 0 1 13 5" stroke="#a78bfa" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="skill-smoke" viewBox="0 0 28 28" fill="none">
+    <path d="M8.5 20.5H20A4.5 4.5 0 0 0 20.5 11.6A6 6 0 0 0 9.4 10A4.5 4.5 0 0 0 8.5 20.5Z" fill="#64748b" stroke="#160f0d" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M10 15.5C12 13.5 16 13.5 18 15.5" stroke="#c4b5fd" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="14" cy="11.5" r="1.6" fill="#e2e8f0"/>
+  </symbol>
+
+  <symbol id="skill-venom" viewBox="0 0 28 28" fill="none">
+    <path d="M14 3.5C14 3.5 7.5 11.4 7.5 16.5C7.5 20.4 10.4 23.5 14 23.5C17.6 23.5 20.5 20.4 20.5 16.5C20.5 11.4 14 3.5 14 3.5Z" fill="#22c55e" stroke="#160f0d" stroke-width="1.7" stroke-linejoin="round"/>
+    <circle cx="11.8" cy="16" r="1.5" fill="#160f0d"/>
+    <circle cx="16.2" cy="16" r="1.5" fill="#160f0d"/>
+    <path d="M12.2 19.8H15.8" stroke="#160f0d" stroke-width="1.5" stroke-linecap="round"/>
+  </symbol>
+
   <!-- ================= 5 INKED GOTHIC EMOTE PICTOGRAMS ================= -->
   <symbol id="emote-greeting" viewBox="0 0 32 32" fill="none">
     <path d="M22.5 5.5L26.5 5.5L26.5 9.5L14 22L10 18Z" fill="#c8beb0" stroke="#140f0c" stroke-width="2" stroke-linejoin="round"/>
@@ -230,6 +308,20 @@
 
   <symbol id="status-armor" viewBox="0 0 24 24" fill="none">
     <path d="M12 3L19 6V12C19 16.5 15.9 19.6 12 21C8.1 19.6 5 16.5 5 12V6L12 3Z" fill="#60a5fa" stroke="#140f0c" stroke-width="1.8"/>
+  </symbol>
+
+  <symbol id="status-fire" viewBox="0 0 24 24" fill="none">
+    <path d="M12.5 2.5C15.8 6.4 18.5 9.2 18.5 13.8C18.5 17.6 15.6 20.8 12 20.8C8.4 20.8 5.5 17.6 5.5 13.8C5.5 10.8 7.2 8.2 9 6.6C9.2 9.2 10.5 10.4 11.4 10.6C10.8 7.6 11.4 4.8 12.5 2.5Z" fill="#fb923c" stroke="#180e0e" stroke-width="1.5"/>
+    <circle cx="12" cy="15.2" r="2.4" fill="#fef08a"/>
+  </symbol>
+
+  <symbol id="status-poison" viewBox="0 0 24 24" fill="none">
+    <path d="M12 3C12 3 6.5 10 6.5 14.5C6.5 17.8 9 20.5 12 20.5C15 20.5 17.5 17.8 17.5 14.5C17.5 10 12 3 12 3Z" fill="#22c55e" stroke="#140f0c" stroke-width="1.6"/>
+    <circle cx="10.4" cy="14.5" r="1.1" fill="#dcfce7"/>
+  </symbol>
+
+  <symbol id="status-evasive" viewBox="0 0 24 24" fill="none">
+    <path d="M4 13.5C7 9.5 11.5 8 17.5 8.5L14.5 5.5M4 17.5C8 14.5 12.5 14 19 14.5L16 11.5" stroke="#c084fc" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
   </symbol>
 
   <symbol id="ui-dice-bone" viewBox="0 0 28 28" fill="none">

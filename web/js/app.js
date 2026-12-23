@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.16';
+const APP_VERSION = 'v0.6.0';
 
 class DiceThroneApp {
   constructor() {
@@ -500,7 +500,8 @@ class DiceThroneApp {
         this.sfx.playHold(true);
         this.tg.haptic('light');
         if (this.mode === 'ai') {
-          const aiHero = heroId === 'berserker' ? 'paladin' : 'berserker';
+          const others = HERO_LIST.filter((h) => h.id !== heroId);
+          const aiHero = others[Math.floor(Math.random() * others.length)]?.id || 'paladin';
           this._startLocalMatch(heroId, aiHero, [this.meta.displayName || 'Вы', 'ИИ-Страж']);
         } else {
           this.hotseatPicks[this.hotseatPickStep] = heroId;
@@ -860,10 +861,14 @@ class DiceThroneApp {
       } else {
         math += ' − 0 блок';
       }
-      if (combat.armorMitigated > 0) {
-        math += ` − ${combat.armorMitigated} Броня`;
+      if (combat.evaded) {
+        math += ` → УКЛОНЕНИЕ (куб ${combat.evadeRoll})`;
+      } else {
+        if (combat.armorMitigated > 0) {
+          math += ` − ${combat.armorMitigated} Броня`;
+        }
+        math += ` = ${combat.finalDamage} ур.`;
       }
-      math += ` = ${combat.finalDamage} ур.`;
       parts.push(math);
     }
     if (combat.counterDamage > 0) parts.push(`Ответка -${combat.counterDamage}`);
@@ -904,8 +909,18 @@ class DiceThroneApp {
       }
     } else if (type === 'UPKEEP_DOT') {
       const targetX = payload.actor === persp ? 0.25 : 0.75;
-      const color = payload.status === 'burn' ? '#f97316' : '#e03e4b';
-      const label = payload.status === 'burn' ? `-${payload.damage} ОЖОГ` : `-${payload.damage} КРОВ.`;
+      const color =
+        payload.status === 'burn'
+          ? '#f97316'
+          : payload.status === 'poison'
+            ? '#4ade80'
+            : '#e03e4b';
+      const label =
+        payload.status === 'burn'
+          ? `-${payload.damage} ОЖОГ`
+          : payload.status === 'poison'
+            ? `-${payload.damage} ЯД`
+            : `-${payload.damage} КРОВ.`;
       this.fx.burst(targetX, 0.14, color, 18);
       this.fx.floatText(targetX, 0.15, label, color, false);
       this.sfx.playHit(false);
@@ -966,11 +981,12 @@ class DiceThroneApp {
         this.fx.playSpellAnimation('defense_block', { fromY: 0.25, toY: 0.25 });
       }
       const defHero = getHeroById(state.players[payload.defender].heroId);
+      const fireGained = (payload.outcome.selfStatuses || []).filter((s) => s.id === 'fire_mastery').length;
       this._pendingDefenseShowcase = {
         hero: defHero,
         dice: payload.dice.slice(),
         outcome: payload.outcome,
-        summaryText: `Защита: блок ${payload.outcome.block}${payload.outcome.counter ? ` · ответка ${payload.outcome.counter}` : ''}${payload.outcome.heal ? ` · +${payload.outcome.heal} HP` : ''}`,
+        summaryText: `Защита: блок ${payload.outcome.block}${payload.outcome.counter ? ` · ответка ${payload.outcome.counter}` : ''}${payload.outcome.heal ? ` · +${payload.outcome.heal} HP` : ''}${payload.outcome.cp ? ` · +${payload.outcome.cp} CP` : ''}${fireGained ? ` · +${fireGained} Огонь` : ''}`,
       };
     } else if (type === 'COMBAT_RESOLVED') {
       const defIsLeft = payload.defender === persp;
@@ -1003,7 +1019,11 @@ class DiceThroneApp {
         ultimate: payload.ultimate,
       });
 
-      if (payload.finalDamage > 0) {
+      if (payload.evaded) {
+        this.fx.playSpellAnimation('evade', { fromY: 0.16, toY: 0.16 });
+        this.fx.floatText(defX, 0.16, 'УКЛОНЕНИЕ!', '#c084fc', false);
+        this.sfx.playFate();
+      } else if (payload.finalDamage > 0) {
         const isBig = payload.ultimate || payload.finalDamage >= 8;
         this.fx.floatText(defX, 0.16, `-${payload.finalDamage} HP`, payload.ultimate ? '#ff7a84' : '#f4d282', isBig);
         if (isBig) {

@@ -119,6 +119,68 @@ export class ParticleFX {
         this.burst(0.5, toY, '#7dd3fc', 18);
         break;
 
+      case 'evade':
+        this.effects.push({ type: 'vortex', x: cx, y0: y1, y1, color: '#c084fc', color2: '#6366f1', life: 0.58, maxLife: 0.58 });
+        this.burst(0.5, toY, '#c4b5fd', 20);
+        break;
+
+      case 'fire_bolt':
+      case 'lava_surge':
+        this.effects.push({ type: 'projectile', x: cx, y0, y1, radius: 18, color: '#f97316', core: '#fef08a', life: 0.48, maxLife: 0.48 });
+        this.burst(0.5, toY, '#fb923c', 28);
+        break;
+
+      case 'incinerate':
+        this.effects.push({ type: 'beam', x: cx, y0, y1, width: 22, color: '#f97316', core: '#fef08a', life: 0.56, maxLife: 0.56 });
+        this.burst(0.5, toY, '#ea580c', 32);
+        break;
+
+      case 'kindle':
+        this.effects.push({ type: 'aura', x: cx, y: y0, color: '#f97316', color2: '#fde047', life: 0.72, maxLife: 0.72 });
+        this.burst(0.5, fromY, '#fb923c', 26);
+        break;
+
+      case 'meteor_drop':
+        this.effects.push({ type: 'projectile', x: cx, y0: 0, y1, radius: 26, color: '#dc2626', core: '#fde047', life: 0.54, maxLife: 0.54 });
+        this.effects.push({ type: 'shatter', x: cx, y: y1, color: '#fb923c', life: 0.65, maxLife: 0.65, delay: 0.14 });
+        this.burst(0.5, toY, '#f97316', 38);
+        break;
+
+      case 'supernova':
+        this.flash = { color: '#f97316', life: 0.46, maxLife: 0.46 };
+        this.effects.push({ type: 'pillar', x: cx, y: y1, color: '#f97316', core: '#fef08a', life: 0.82, maxLife: 0.82 });
+        this.effects.push({ type: 'shatter', x: cx, y: y1, color: '#facc15', life: 0.72, maxLife: 0.72, delay: 0.08 });
+        this.burst(0.5, toY, '#f97316', 50);
+        this.burst(0.5, toY, '#fef08a', 30);
+        break;
+
+      case 'shadow_stab':
+      case 'blade_dance':
+        this.effects.push({ type: 'slash', x: cx - 14, y: y1, angle: -0.7, len: 155, color: '#c084fc', life: 0.48, maxLife: 0.48 });
+        this.effects.push({ type: 'slash', x: cx + 14, y: y1, angle: 0.55, len: 145, color: '#4ade80', life: 0.46, maxLife: 0.46, delay: 0.07 });
+        this.burst(0.5, toY, '#a855f7', 26);
+        break;
+
+      case 'smoke_veil':
+        this.effects.push({ type: 'vortex', x: cx, y0, y1: y0, color: '#94a3b8', color2: '#a855f7', life: 0.72, maxLife: 0.72 });
+        this.burst(0.5, fromY, '#c4b5fd', 24);
+        break;
+
+      case 'venom_lunge':
+      case 'lethal_toxin':
+        this.effects.push({ type: 'vortex', x: cx, y0, y1, color: '#22c55e', color2: '#a855f7', life: 0.62, maxLife: 0.62 });
+        this.burst(0.5, toY, '#4ade80', 34);
+        break;
+
+      case 'shadow_verdict':
+        this.flash = { color: '#7e22ce', life: 0.44, maxLife: 0.44 };
+        this.effects.push({ type: 'vortex', x: cx, y0, y1, color: '#a855f7', color2: '#22c55e', life: 0.72, maxLife: 0.72 });
+        this.effects.push({ type: 'slash', x: cx, y: y1, angle: -0.65, len: 215, color: '#c084fc', life: 0.62, maxLife: 0.62, delay: 0.06 });
+        this.effects.push({ type: 'slash', x: cx, y: y1, angle: 0.65, len: 215, color: '#4ade80', life: 0.62, maxLife: 0.62, delay: 0.12 });
+        this.burst(0.5, toY, '#a855f7', 46);
+        this.burst(0.5, toY, '#4ade80', 32);
+        break;
+
       default:
         this.effects.push({ type: 'aura', x: cx, y: y0, color: ultimate ? '#ff5263' : '#d8a552', color2: '#f4d282', life: 0.55, maxLife: 0.55 });
         this.burst(0.5, fromY, '#d8a552', 18);

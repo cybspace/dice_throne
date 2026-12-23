@@ -361,11 +361,11 @@ body {
 .topbar-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .screen-heading { margin: 0; font-family: var(--font-display); font-size: 17px; color: var(--gold-bright); letter-spacing: 0.04em; }
 .pick-subtitle { margin: 0; font-size: 12px; color: var(--ink-secondary); }
-.hero-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.hero-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
 .hero-card {
   text-align: left;
-  padding: 11px;
+  padding: 9px;
   border-radius: 8px;
   background: linear-gradient(145deg, #27201c 0%, #191412 100%);
   border: 2px solid #0d0a09;
@@ -374,18 +374,26 @@ body {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hero-card[data-theme="pyromancer"] {
+  box-shadow: inset 0 0 0 1.5px rgba(249, 115, 22, 0.45), var(--shadow-heavy);
+}
+.hero-card[data-theme="shadow"] {
+  box-shadow: inset 0 0 0 1.5px rgba(168, 85, 247, 0.45), var(--shadow-heavy);
 }
 
 .hero-card.selected {
   box-shadow: inset 0 0 0 2px var(--gold-bright), 0 0 18px rgba(242, 207, 131, 0.4);
 }
 
-.hero-card-head { display: flex; align-items: center; gap: 10px; }
+.hero-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
 .hero-portrait-pick {
-  width: 54px;
-  height: 54px;
+  width: 44px;
+  height: 44px;
   border-radius: 5px;
   object-fit: cover;
   border: 2px solid #120d0a;
@@ -393,25 +401,26 @@ body {
   flex-shrink: 0;
 }
 
-.hero-card-title { min-width: 0; flex: 1 1 auto; }
-.hero-card-title h3 { margin: 0; font-family: var(--font-display); font-size: 16px; color: var(--gold-bright); }
-.hero-card-title p { margin: 2px 0 0; font-size: 11px; color: var(--ink-secondary); }
-.hero-face-strip { display: flex; gap: 5px; flex-wrap: wrap; }
+.hero-card-title { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; }
+.hero-card-title h3 { margin: 0; font-family: var(--font-display); font-size: 13.5px; color: var(--gold-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-card-sub { font-size: 10px; font-weight: 700; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-card-tagline { margin: 0; font-size: 10.5px; line-height: 1.25; color: var(--ink-secondary); }
+.hero-face-strip { display: flex; gap: 4px; flex-wrap: wrap; }
 
 .face-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
+  gap: 3px;
+  padding: 2px 5px;
   border-radius: 4px;
   background: #d7c7a9;
   border: 1.5px solid #15100d;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 9.5px;
+  font-weight: 800;
   color: var(--ink-black);
 }
 
-.hero-def-line { font-size: 11px; color: var(--ink-muted); }
+.hero-def-line { font-size: 9.5px; line-height: 1.25; color: var(--ink-muted); }
 
 .lobby-panel {
   padding: 11px;
@@ -764,8 +773,12 @@ body {
 }
 
 .status-pill.bleed { background: #7f1d1d; color: #fecaca; }
+.status-pill.burn { background: #9a3412; color: #fed7aa; }
+.status-pill.poison { background: #14532d; color: #bbf7d0; }
 .status-pill.enraged { background: #9a3412; color: #ffedd5; }
+.status-pill.fire_mastery { background: #7c2d12; color: #fde68a; }
 .status-pill.armor { background: #1e3a5f; color: #dbeafe; }
+.status-pill.evasive { background: #4c1d95; color: #ede9fe; }
 
 /* Speech Bubble popup when a character triggers an emote! */
 .emote-bubble {

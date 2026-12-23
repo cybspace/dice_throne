@@ -122,9 +122,9 @@ export class DuelLobbyUI {
 
 export function renderHeroCardMarkup(hero, selected = false, locked = false) {
   const uniqueFaces = [
-    { label: `1–3 ${hero.faces[0].label}`, icon: hero.faces[0].icon },
-    { label: `4–5 ${hero.faces[3].label}`, icon: hero.faces[3].icon },
-    { label: `6 ${hero.faces[5].label}`, icon: hero.faces[5].icon },
+    { label: `1–3`, title: hero.faces[0].label, icon: hero.faces[0].icon },
+    { label: `4–5`, title: hero.faces[3].label, icon: hero.faces[3].icon },
+    { label: `6`, title: hero.faces[5].label, icon: hero.faces[5].icon },
   ];
 
   return `
@@ -132,14 +132,15 @@ export function renderHeroCardMarkup(hero, selected = false, locked = false) {
       <div class="hero-card-head">
         <img class="hero-portrait-pick" src="${hero.portraitUrl}" alt="${hero.name}" />
         <div class="hero-card-title">
-          <h3>${hero.name} — ${hero.title}</h3>
-          <p>${hero.tagline}</p>
+          <h3>${hero.name}</h3>
+          <span class="hero-card-sub">${hero.title}</span>
         </div>
       </div>
+      <p class="hero-card-tagline">${hero.tagline}</p>
       <div class="hero-face-strip">
-        ${uniqueFaces.map((f) => `<span class="face-pill">${svgIcon(f.icon)}<span>${f.label}</span></span>`).join('')}
+        ${uniqueFaces.map((f) => `<span class="face-pill" title="${f.label} ${f.title}">${svgIcon(f.icon)}<span>${f.label}</span></span>`).join('')}
       </div>
-      <span class="hero-def-line">Защита (${hero.defenseDice} куб.): ${hero.defenseSummary}</span>
+      <span class="hero-def-line">Защита (${hero.defenseDice}): ${hero.defenseSummary}</span>
     </button>
   `;
 }

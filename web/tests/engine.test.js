@@ -4,7 +4,7 @@
  * for Berserker vs Paladin.
  */
 
-import { HEROES } from '../js/data/heroes.js';
+import { HEROES, HERO_LIST } from '../js/data/heroes.js';
 import {
   evaluateDefense,
   evaluateSkills,
@@ -248,41 +248,130 @@ export async function runAllTests() {
     assertEq(eng2.getState().players[0].cardCharges.set_six, 0, 'set_six charge spent 1 -> 0');
   });
 
-  // 8. 100-Match AI vs AI Balance & Stability (Berserker vs Paladin)
-  await test('Balance & stability: 100 AI vs AI matches (Berserker vs Paladin)', () => {
-    let berserkerWins = 0;
-    let paladinWins = 0;
-    let draws = 0;
-    let totalTurns = 0;
+  // 8. 4x4 Hero Roster Balance & New Statuses (Pyromancer & Shadow)
+  await test('Pyromancer & Shadow mechanics: fire_mastery, poison, evasive, and defense status', () => {
+    const pDef = evaluateDefense(HEROES.pyromancer, [1, 4, 6]);
+    assertEq(pDef.counter, 1, 'Pyromancer spark counter');
+    assertEq(pDef.block, 2, 'Pyromancer flame(1)+meteor(1) block');
+    assertEq(pDef.selfStatuses.length, 1, 'Pyromancer meteor grants 1 selfStatus');
+    assertEq(pDef.selfStatuses[0].id, 'fire_mastery', 'Pyromancer meteor grants fire_mastery');
 
-    for (let m = 0; m < 100; m++) {
-      const firstPlayer = m % 2 === 0 ? 0 : 1;
-      const eng = new GameEngine({
-        matchSeed: (0x51a70001 + m * 7919) >>> 0,
-        presetId: 'classic',
-        firstPlayer,
-      });
-      let steps = 0;
-      while (eng.getState().phase !== PHASES.MATCH_END && steps < 450) {
-        steps++;
-        const st = eng.getState();
-        const actor = getExpectedActor(st);
-        const action = decideAiAction(st, actor, actor === 0 ? 'berserker' : 'paladin');
-        const res = eng.applyAction(action);
-        assert(res.ok, `Sim match ${m} step ${steps} failed: ${res.reason}`);
+    const sDef = evaluateDefense(HEROES.shadow, [1, 4, 6]);
+    assertEq(sDef.counter, 1, 'Shadow dagger counter');
+    assertEq(sDef.block, 3, 'Shadow shadow(1)+venom(2) block');
+    assertEq(sDef.cp, 1, 'Shadow venom grants +1 CP');
+
+    // Verify fire_mastery passive +1 and Supernova +2 consumption, plus persistent poison DoT
+    const eng = new GameEngine({ matchSeed: 424242, presetId: 'classic', firstPlayer: 0 });
+    eng.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: 'pyromancer' }));
+    eng.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: 'shadow' }));
+
+    const snap = eng.exportSnapshot();
+    snap.state.players[0].statuses.fire_mastery = 2;
+    snap.state.players[1].statuses.poison = 2;
+    snap.state.players[1].cp = 0; // skip reaction window
+    snap.state.dice = [1, 2, 3, 4, 5];
+    snap.state.rollsLeft = 1;
+    snap.stateHash = computeStateHash(snap.state);
+    eng.importSnapshot(snap);
+
+    const ult = eng.applyAction(createAction(3, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'supernova' }));
+    assert(ult.ok, 'Pyromancer Supernova succeeds');
+    const afterUlt = eng.getState();
+    // 10 base + 2*2 consumed fire_mastery = 14 dmg -> 30 - 14 = 16 HP; then P1 upkeep: 2*3 burn (6) + 2 poison (2) = 8 -> 8 HP
+    assertEq(afterUlt.players[0].statuses.fire_mastery || 0, 0, 'Supernova consumes all fire_mastery');
+    assertEq(afterUlt.players[1].statuses.poison, 2, 'Poison persists without decaying');
+    assertEq(afterUlt.players[1].hp, 8, 'Supernova + Burn + Poison damage calculated cleanly');
+
+    // Verify Shadow Evasive dodges non-ultimate attack on roll 5-6
+    let dodgedOnce = false;
+    for (let seed = 1; seed <= 30 && !dodgedOnce; seed++) {
+      const e2 = new GameEngine({ matchSeed: seed, presetId: 'classic', firstPlayer: 0 });
+      e2.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: 'berserker' }));
+      e2.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: 'shadow' }));
+      const sp = e2.exportSnapshot();
+      sp.state.players[1].statuses.evasive = 1;
+      sp.state.players[1].cp = 0;
+      sp.state.dice = [6, 6, 6, 1, 2]; // shieldbreaker: 9 unblockable (non-ultimate)
+      sp.state.rollsLeft = 1;
+      sp.stateHash = computeStateHash(sp.state);
+      e2.importSnapshot(sp);
+      const hit = e2.applyAction(createAction(3, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'shieldbreaker' }));
+      assert(hit.ok, 'Shieldbreaker ok');
+      const st2 = e2.getState();
+      if (st2.lastCombat.evaded) {
+        dodgedOnce = true;
+        assertEq(st2.lastCombat.finalDamage, 0, 'Evaded attack deals 0 damage');
+        assertEq(st2.players[1].hp, 30, 'Shadow takes 0 HP loss when evading');
+        assertEq(st2.players[1].statuses.evasive || 0, 0, 'Evasive stack consumed');
       }
-      const end = eng.getState();
-      assertEq(end.phase, PHASES.MATCH_END, `Match ${m} must terminate`);
-      totalTurns += end.turnNumber;
-      if (end.draw) draws++;
-      else if (end.winner === 0) berserkerWins++;
-      else paladinWins++;
+    }
+    assert(dodgedOnce, 'Shadow Evasive successfully triggers within 30 deterministic seeds');
+  });
+
+  // 9. 4x4 AI vs AI Balance & Stability Matrix (6 pairs x 60 matches = 360 matches)
+  await test('Balance & stability: 4x4 AI vs AI matrix (360 matches across all 6 hero pairs)', () => {
+    const ids = HERO_LIST.map((h) => h.id);
+    assertEq(ids.length, 4, '4 active heroes in roster');
+    const totals = Object.fromEntries(ids.map((id) => [id, { w: 0, l: 0, d: 0 }]));
+    const perPair = 60;
+
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const a = ids[i];
+        const b = ids[j];
+        let aWins = 0;
+        let bWins = 0;
+        let draws = 0;
+        let totalTurns = 0;
+
+        for (let m = 0; m < perPair; m++) {
+          const firstPlayer = m % 2 === 0 ? 0 : 1;
+          const eng = new GameEngine({
+            matchSeed: (0x51a70001 + i * 100003 + j * 10007 + m * 7919) >>> 0,
+            presetId: 'classic',
+            firstPlayer,
+          });
+          let steps = 0;
+          while (eng.getState().phase !== PHASES.MATCH_END && steps < 450) {
+            steps++;
+            const st = eng.getState();
+            const actor = getExpectedActor(st);
+            const action = decideAiAction(st, actor, actor === 0 ? a : b);
+            const res = eng.applyAction(action);
+            assert(res.ok, `Sim ${a} vs ${b} m=${m} step=${steps} failed: ${res.reason}`);
+          }
+          const end = eng.getState();
+          assertEq(end.phase, PHASES.MATCH_END, `Match ${a} vs ${b} m=${m} must terminate`);
+          totalTurns += end.turnNumber;
+          if (end.draw) {
+            draws++;
+            totals[a].d++;
+            totals[b].d++;
+          } else if (end.winner === 0) {
+            aWins++;
+            totals[a].w++;
+            totals[b].l++;
+          } else {
+            bWins++;
+            totals[b].w++;
+            totals[a].l++;
+          }
+        }
+        const avgTurns = (totalTurns / perPair).toFixed(1);
+        results.push({
+          name: `  -> ${a} vs ${b}: ${aWins}-${bWins} (draws=${draws}, avgTurns=${avgTurns})`,
+          ok: true,
+        });
+      }
     }
 
-    const avgTurns = (totalTurns / 100).toFixed(1);
-    const report = `Berserker=${berserkerWins}, Paladin=${paladinWins}, Draws=${draws}, AvgTurns=${avgTurns}`;
-    results.push({ name: `  -> Balance stats: ${report}`, ok: true });
-    assert(berserkerWins >= 40 && paladinWins >= 40, `Winrate skewed: ${report}`);
+    for (const id of ids) {
+      const t = totals[id];
+      const wr = Math.round((t.w / Math.max(1, t.w + t.l)) * 100);
+      results.push({ name: `  -> Overall ${id}: ${t.w}W/${t.l}L/${t.d}D (${wr}%)`, ok: true });
+      assert(wr >= 40 && wr <= 60, `Overall winrate skewed for ${id}: ${wr}%`);
+    }
   });
 
   // 9. Online SessionManager E2E

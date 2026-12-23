@@ -3,7 +3,7 @@
  * Zero DOM or Math.random() usage.
  */
 
-import { getHeroById } from '../data/heroes.js';
+import { HERO_LIST, getHeroById } from '../data/heroes.js';
 import { ACTION_TYPES, PHASES, createAction } from './actions.js';
 import { countSymbols, evaluateSkills } from './combo-matcher.js';
 
@@ -17,11 +17,17 @@ function contextualSkillScore(state, actor, evalItem) {
   if (dmg > 0 && me.statuses.enraged > 0) {
     dmg += me.statuses.enraged * 2;
   }
+  if (dmg > 0 && me.statuses.fire_mastery > 0) {
+    dmg += effect.consumeFireMastery ? me.statuses.fire_mastery * 2 : me.statuses.fire_mastery;
+  }
 
   let expectedNetDmg = dmg;
   if (dmg > 0) {
     if (!skill.unblockable) {
       expectedNetDmg = Math.max(0, expectedNetDmg - 2.4);
+    }
+    if (opp.statuses.evasive > 0 && !skill.ultimate) {
+      expectedNetDmg *= 0.67;
     }
     if (opp.statuses.armor > 0 && !effect.ignoreArmor) {
       expectedNetDmg = Math.floor(expectedNetDmg / 2);
@@ -39,12 +45,26 @@ function contextualSkillScore(state, actor, evalItem) {
 
   if (effect.targetStatus) {
     const id = effect.targetStatus.id;
+    const stacks = effect.targetStatus.stacks || 1;
     const cur = opp.statuses[id] || 0;
-    score += cur < 2 ? 3.2 : 0.4;
+    const maxSt = id === 'poison' ? 3 : 2;
+    const room = Math.max(0, maxSt - cur);
+    const added = Math.min(stacks, room);
+    const perStack = id === 'poison' ? 2.8 : 3.2;
+    score += added > 0 ? added * perStack : 0.4;
   }
   if (effect.selfStatus) {
-    if (effect.selfStatus.id === 'armor') score += me.statuses.armor ? 0.3 : 3.3;
-    if (effect.selfStatus.id === 'enraged') score += (me.statuses.enraged || 0) < 2 ? 2.5 : 0.3;
+    const id = effect.selfStatus.id;
+    const stacks = effect.selfStatus.stacks || 1;
+    if (id === 'armor') score += me.statuses.armor ? 0.3 : 3.3;
+    else if (id === 'enraged') score += (me.statuses.enraged || 0) < 2 ? 2.5 * stacks : 0.3;
+    else if (id === 'fire_mastery') {
+      const room = Math.max(0, 3 - (me.statuses.fire_mastery || 0));
+      score += Math.min(stacks, room) * 2.4;
+    } else if (id === 'evasive') {
+      const room = Math.max(0, 2 - (me.statuses.evasive || 0));
+      score += Math.min(stacks, room) * 2.9;
+    }
   }
 
   return score;
@@ -72,8 +92,9 @@ function heuristicKeepScore(hero, keptValues, rollsLeft) {
   const uniqueVals = new Set(keptValues);
   const rollBoost = rollsLeft >= 2 ? 1.18 : 1.0;
 
-  // Ultimate straight target
-  const ultWin = hero.id === 'berserker' ? [1, 2, 3, 4, 5] : [2, 3, 4, 5, 6];
+  // Ultimate straight target derived dynamically from hero definition
+  const ultSkill = hero.skills.find((s) => s.matcher?.type === 'exact_straight');
+  const ultWin = ultSkill ? ultSkill.matcher.values : [1, 2, 3, 4, 5];
   let hit = 0;
   for (const v of ultWin) if (uniqueVals.has(v)) hit++;
   const straightScore = hit >= 3 ? hit * 2.25 * rollBoost : 0;
@@ -233,7 +254,8 @@ export function decideAiAction(state, actor, preferredHeroId) {
 
   if (state.phase === PHASES.HERO_PICK) {
     const oppHero = state.players[1 - actor].heroId;
-    const heroId = preferredHeroId || (oppHero === 'berserker' ? 'paladin' : 'berserker');
+    const fallback = HERO_LIST.find((h) => h.id !== oppHero)?.id || 'paladin';
+    const heroId = preferredHeroId || fallback;
     return createAction(nextSeq, actor, ACTION_TYPES.SELECT_HERO, { heroId });
   }
 

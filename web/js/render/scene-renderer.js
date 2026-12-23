@@ -488,6 +488,10 @@ export class SceneRenderer {
     if (rule.counter) parts.push(`${rule.counter} отв.`);
     if (rule.heal) parts.push(`+${rule.heal} HP`);
     if (rule.cp) parts.push(`+${rule.cp} CP`);
+    if (rule.selfStatus) {
+      const def = getStatusDef(rule.selfStatus.id);
+      if (def) parts.push(`+${def.short}`);
+    }
     if (!parts.length) return { text: '—', cls: 'badge-miss' };
     const cls = rule.block ? 'badge-block' : rule.counter ? 'badge-counter' : 'badge-block';
     return { text: parts.join(' '), cls };
