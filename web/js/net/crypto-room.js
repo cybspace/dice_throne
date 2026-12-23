@@ -83,6 +83,9 @@ export class RoomCrypto {
         return JSON.parse(new TextDecoder().decode(plainBuf));
       }
       if (parsed.e === 0 && parsed.ct) {
+        // Reject unauthenticated XOR fallback whenever SubtleCrypto is available (prevent downgrade)
+        const key = await this._getKey();
+        if (key) return null;
         const masked = base64UrlToBytes(parsed.ct);
         const out = new Uint8Array(masked.length);
         for (let i = 0; i < masked.length; i++) {

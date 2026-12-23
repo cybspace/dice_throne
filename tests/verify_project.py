@@ -239,10 +239,12 @@ def check_esm_graph_and_engine_purity() -> None:
         "window.",
         "document.",
         "localStorage",
+        "sessionStorage",
         "WebSocket",
         "RTCPeerConnection",
         "AudioContext",
         "Telegram",
+        "Math.random",
     )
 
     for js_file in list((WEB / "js").rglob("*.js")) + list((WEB / "tests").rglob("*.js")):
@@ -269,8 +271,6 @@ def check_esm_graph_and_engine_purity() -> None:
 
 
 def check_http_smoke() -> None:
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
-
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(WEB), **kwargs)

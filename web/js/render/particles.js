@@ -267,12 +267,20 @@ export class ParticleFX {
       const sweep = Math.min(1, p * 2.2);
       const startX = -half;
       const endX = -half + ef.len * sweep;
-      ctx.globalAlpha = Math.max(0, 1 - p * 0.95);
-      ctx.shadowColor = ef.color;
-      ctx.shadowBlur = 18;
-      ctx.strokeStyle = ef.color;
-      ctx.lineWidth = (1 - p * 0.6) * 10;
+      const baseAlpha = Math.max(0, 1 - p * 0.95);
       ctx.lineCap = 'round';
+
+      // Layered glow stroke (avoids costly GPU shadowBlur on mobile WebView)
+      ctx.globalAlpha = baseAlpha * 0.34;
+      ctx.strokeStyle = ef.color;
+      ctx.lineWidth = (1 - p * 0.6) * 20;
+      ctx.beginPath();
+      ctx.moveTo(startX, -10 * (1 - p));
+      ctx.quadraticCurveTo(0, 14, endX, 0);
+      ctx.stroke();
+
+      ctx.globalAlpha = baseAlpha;
+      ctx.lineWidth = (1 - p * 0.6) * 10;
       ctx.beginPath();
       ctx.moveTo(startX, -10 * (1 - p));
       ctx.quadraticCurveTo(0, 14, endX, 0);
@@ -286,12 +294,19 @@ export class ParticleFX {
       ctx.stroke();
     } else if (ef.type === 'beam') {
       const curY = ef.y0 + (ef.y1 - ef.y0) * Math.min(1, p * 2.4);
-      ctx.globalAlpha = Math.max(0, (1 - p) * 1.2);
-      ctx.shadowColor = ef.color;
-      ctx.shadowBlur = 22;
-      ctx.strokeStyle = ef.color;
-      ctx.lineWidth = ef.width * (1 - p * 0.45);
+      const baseAlpha = Math.max(0, Math.min(1, (1 - p) * 1.2));
       ctx.lineCap = 'round';
+
+      ctx.globalAlpha = baseAlpha * 0.3;
+      ctx.strokeStyle = ef.color;
+      ctx.lineWidth = ef.width * 1.9 * (1 - p * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(ef.x, ef.y0);
+      ctx.lineTo(ef.x, curY);
+      ctx.stroke();
+
+      ctx.globalAlpha = baseAlpha;
+      ctx.lineWidth = ef.width * (1 - p * 0.45);
       ctx.beginPath();
       ctx.moveTo(ef.x, ef.y0);
       ctx.lineTo(ef.x, curY);
@@ -317,28 +332,39 @@ export class ParticleFX {
     } else if (ef.type === 'vortex') {
       const curY = ef.y0 + (ef.y1 - ef.y0) * p;
       const rad = 26 + 44 * Math.sin(p * Math.PI);
+      const baseAlpha = Math.max(0, 1 - p * 0.85);
       ctx.translate(ef.x, curY);
       ctx.rotate(p * Math.PI * 5);
-      ctx.globalAlpha = Math.max(0, 1 - p * 0.85);
-      ctx.shadowColor = ef.color2;
-      ctx.shadowBlur = 16;
+      ctx.lineCap = 'round';
       for (let i = 0; i < 3; i++) {
         ctx.rotate((Math.PI * 2) / 3);
-        ctx.strokeStyle = i === 0 ? ef.color : ef.color2;
+        const col = i === 0 ? ef.color : ef.color2;
+        ctx.globalAlpha = baseAlpha * 0.32;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 11;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 0.85);
+        ctx.stroke();
+
+        ctx.globalAlpha = baseAlpha;
         ctx.lineWidth = 5;
-        ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.arc(0, 0, rad, 0, Math.PI * 0.85);
         ctx.stroke();
       }
     } else if (ef.type === 'projectile') {
       const curY = ef.y0 + (ef.y1 - ef.y0) * Math.min(1, p * 1.45);
-      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, (p - 0.65) / 0.35));
-      ctx.shadowColor = ef.color;
-      ctx.shadowBlur = 22;
+      const baseAlpha = Math.max(0, 1 - Math.max(0, (p - 0.65) / 0.35));
+      const r = ef.radius * (1 + p * 0.3);
+      ctx.globalAlpha = baseAlpha * 0.3;
       ctx.fillStyle = ef.color;
       ctx.beginPath();
-      ctx.arc(ef.x, curY, ef.radius * (1 + p * 0.3), 0, Math.PI * 2);
+      ctx.arc(ef.x, curY, r * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = baseAlpha;
+      ctx.beginPath();
+      ctx.arc(ef.x, curY, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = ef.core || '#fff';
       ctx.beginPath();
@@ -346,12 +372,9 @@ export class ParticleFX {
       ctx.fill();
     } else if (ef.type === 'shield') {
       const rad = 34 + p * 46;
+      const baseAlpha = Math.max(0, (1 - p) * 0.9);
       ctx.translate(ef.x, ef.y);
-      ctx.globalAlpha = Math.max(0, (1 - p) * 0.9);
-      ctx.shadowColor = ef.color;
-      ctx.shadowBlur = 16;
       ctx.strokeStyle = ef.color;
-      ctx.lineWidth = 4 * (1 - p * 0.5);
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
         const a = (Math.PI / 3) * i - Math.PI / 6;
@@ -361,6 +384,12 @@ export class ParticleFX {
         else ctx.lineTo(px, py);
       }
       ctx.closePath();
+      ctx.globalAlpha = baseAlpha * 0.3;
+      ctx.lineWidth = 10 * (1 - p * 0.5);
+      ctx.stroke();
+
+      ctx.globalAlpha = baseAlpha;
+      ctx.lineWidth = 4 * (1 - p * 0.5);
       ctx.stroke();
     } else if (ef.type === 'aura') {
       const rad = 22 + p * 78;

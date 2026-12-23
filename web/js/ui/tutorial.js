@@ -13,6 +13,7 @@ import { TACTICAL_CARDS } from '../data/cards.js';
 import { STATUSES } from '../data/statuses.js';
 import { evaluateSkills } from '../engine/combo-matcher.js';
 import { svgIcon } from '../assets/asset-store.js';
+import { escapeHtml } from './dom-utils.js';
 
 const DEFAULT_DURATION_SEC = 60;
 
@@ -462,12 +463,4 @@ export class InteractiveTutorial {
       });
     });
   }
-}
-
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

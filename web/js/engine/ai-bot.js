@@ -1,16 +1,45 @@
 /**
- * Deterministic EV-based AI opponent for Dice Throne: Дуэли (Воин vs Маг + CP Cards).
+ * Deterministic EV-based AI opponent for Dice Throne: Дуэли (4-hero roster + CP Cards).
  * Zero DOM or Math.random() usage.
  */
 
 import { HERO_LIST, getHeroById } from '../data/heroes.js';
 import { ACTION_TYPES, PHASES, createAction } from './actions.js';
-import { countSymbols, evaluateSkills } from './combo-matcher.js';
+import { countSymbols, evaluateMatchesFast } from './combo-matcher.js';
+
+const defenseStatsCache = new Map();
+
+/** Precompute exact expected block, counter, and heal per defense roll for a hero. */
+function getExpectedDefenseStats(hero) {
+  if (!hero) return { block: 2.0, counter: 1.0, heal: 0 };
+  const cached = defenseStatsCache.get(hero.id);
+  if (cached) return cached;
+
+  let blockPerDie = 0;
+  let counterPerDie = 0;
+  let healPerDie = 0;
+  for (const face of hero.faces) {
+    const rule = hero.defenseRules?.[face.symbol] || {};
+    blockPerDie += (rule.block || 0) / 6;
+    counterPerDie += (rule.counter || 0) / 6;
+    healPerDie += (rule.heal || 0) / 6;
+  }
+  const n = hero.defenseDice || 3;
+  const stats = {
+    block: blockPerDie * n,
+    counter: counterPerDie * n,
+    heal: healPerDie * n,
+  };
+  defenseStatsCache.set(hero.id, stats);
+  return stats;
+}
 
 function contextualSkillScore(state, actor, evalItem) {
   if (!evalItem || !evalItem.matched) return 0;
   const me = state.players[actor];
   const opp = state.players[1 - actor];
+  const oppHero = getHeroById(opp.heroId);
+  const defStats = getExpectedDefenseStats(oppHero);
   const { skill, effect } = evalItem;
 
   let dmg = effect.damage || 0;
@@ -24,7 +53,7 @@ function contextualSkillScore(state, actor, evalItem) {
   let expectedNetDmg = dmg;
   if (dmg > 0) {
     if (!skill.unblockable) {
-      expectedNetDmg = Math.max(0, expectedNetDmg - 2.4);
+      expectedNetDmg = Math.max(0, expectedNetDmg - defStats.block);
     }
     if (opp.statuses.evasive > 0 && !skill.ultimate) {
       expectedNetDmg *= 0.67;
@@ -35,6 +64,10 @@ function contextualSkillScore(state, actor, evalItem) {
   }
 
   let score = expectedNetDmg * 1.35;
+  if (dmg > 0 && !skill.unblockable && defStats.counter > 0 && me.hp <= 4) {
+    // Avoid suiciding into counter-damage when critically low HP
+    score -= defStats.counter * 1.4;
+  }
   if (expectedNetDmg >= opp.hp && opp.hp > 0) score += 35;
   else if (dmg >= opp.hp && skill.unblockable && (effect.ignoreArmor || !opp.statuses.armor)) score += 45;
 
@@ -72,11 +105,11 @@ function contextualSkillScore(state, actor, evalItem) {
 
 function pickBestMatched(state, actor, dice) {
   const hero = getHeroById(state.players[actor].heroId);
-  const evals = evaluateSkills(hero, dice);
+  const evals = evaluateMatchesFast(hero, dice);
   let best = null;
   let bestScore = -1;
-  for (const item of evals) {
-    if (!item.matched) continue;
+  for (let i = 0; i < evals.length; i++) {
+    const item = evals[i];
     const sc = contextualSkillScore(state, actor, item);
     if (sc > bestScore) {
       bestScore = sc;
@@ -176,6 +209,19 @@ function findBestCardPlay(state, actor, isReaction) {
 
   const copy = state.dice.slice();
 
+  const baseScore = Math.max(0, baseEval.bestScore);
+  const atkHero = isReaction ? getHeroById(state.players[targetActor].heroId) : null;
+  const pendingId = isReaction ? state.pendingSkill?.skillId : null;
+  const curPending =
+    isReaction && pendingId
+      ? evaluateMatchesFast(atkHero, state.dice).find((e) => e.skill.id === pendingId)
+      : null;
+  const curThreat = isReaction
+    ? curPending
+      ? contextualSkillScore(state, targetActor, curPending)
+      : baseScore
+    : baseScore;
+
   // Check shift_die (1 CP)
   const hasShift = (player.cardCharges ? player.cardCharges.shift_die || 0 : 0) > 0;
   if (hasShift) {
@@ -186,22 +232,20 @@ function findBestCardPlay(state, actor, isReaction) {
         copy[i] = nextVal;
 
         if (isReaction) {
-          const atkHero = getHeroById(state.players[targetActor].heroId);
-          const pendingId = state.pendingSkill?.skillId;
-          const curPending = evaluateSkills(atkHero, state.dice).find((e) => e.skill.id === pendingId && e.matched);
-          const nextPending = evaluateSkills(atkHero, copy).find((e) => e.skill.id === pendingId && e.matched);
-          const curThreat = curPending ? contextualSkillScore(state, targetActor, curPending) : baseEval.bestScore;
+          const nextPending = pendingId
+            ? evaluateMatchesFast(atkHero, copy).find((e) => e.skill.id === pendingId)
+            : null;
           const nextThreat = nextPending
             ? contextualSkillScore(state, targetActor, nextPending)
-            : pickBestMatched(state, targetActor, copy).bestScore;
+            : Math.max(0, pickBestMatched(state, targetActor, copy).bestScore);
           const gain = curThreat - nextThreat;
           if (gain > bestGain) {
             bestGain = gain;
             best = { cardId: 'shift_die', dieIndex: i, delta, gain };
           }
         } else {
-          const nextBest = pickBestMatched(state, actor, copy).bestScore;
-          const gain = nextBest - baseEval.bestScore;
+          const nextBest = Math.max(0, pickBestMatched(state, actor, copy).bestScore);
+          const gain = nextBest - baseScore;
           if (gain > bestGain) {
             bestGain = gain;
             best = { cardId: 'shift_die', dieIndex: i, delta, gain };
@@ -209,6 +253,35 @@ function findBestCardPlay(state, actor, isReaction) {
         }
 
         copy[i] = state.dice[i];
+      }
+    }
+  }
+
+  // Check reroll_one (1 CP) via exact 6-face EV averaging (used in reaction or final roll)
+  const hasReroll = (player.cardCharges ? player.cardCharges.reroll_one || 0 : 0) > 0;
+  if (hasReroll && (isReaction || state.rollsLeft === 0)) {
+    for (let i = 0; i < 5; i++) {
+      const orig = copy[i];
+      let evSum = 0;
+      for (let v = 1; v <= 6; v++) {
+        copy[i] = v;
+        if (isReaction) {
+          const nextPending = pendingId
+            ? evaluateMatchesFast(atkHero, copy).find((e) => e.skill.id === pendingId)
+            : null;
+          evSum += nextPending
+            ? contextualSkillScore(state, targetActor, nextPending)
+            : Math.max(0, pickBestMatched(state, targetActor, copy).bestScore);
+        } else {
+          evSum += Math.max(0, pickBestMatched(state, actor, copy).bestScore);
+        }
+      }
+      copy[i] = orig;
+      const ev = evSum / 6;
+      const gain = (isReaction ? curThreat - ev : ev - baseScore) - 1.1;
+      if (gain > bestGain) {
+        bestGain = gain;
+        best = { cardId: 'reroll_one', dieIndex: i, gain };
       }
     }
   }
@@ -230,12 +303,23 @@ function findBestCardPlay(state, actor, isReaction) {
     }
   }
 
-  // Check aegis_ward (2 CP) in reaction against heavy non-ignoreArmor attack
+  // Check aegis_ward (2 CP) in reaction against heavy/lethal non-ignoreArmor attack
   const hasAegis = (player.cardCharges ? player.cardCharges.aegis_ward || 0 : 0) > 0;
   if (isReaction && hasAegis && player.cp >= 2 && !player.statuses.armor && state.pendingSkill) {
     const eff = state.pendingSkill.effect || {};
-    if ((eff.damage || 0) >= 8 && !eff.ignoreArmor && bestGain < 5) {
-      return { cardId: 'aegis_ward', gain: 5.5 };
+    const atkPlayer = state.players[targetActor];
+    let incoming = eff.damage || 0;
+    if (incoming > 0) {
+      incoming += (atkPlayer.statuses?.enraged || 0) * 2;
+      if (atkPlayer.statuses?.fire_mastery > 0) {
+        incoming += eff.consumeFireMastery
+          ? atkPlayer.statuses.fire_mastery * 2
+          : atkPlayer.statuses.fire_mastery;
+      }
+    }
+    const isLethalThreat = incoming >= player.hp && incoming >= 5;
+    if ((incoming >= 8 || isLethalThreat) && !eff.ignoreArmor && bestGain < 5) {
+      return { cardId: 'aegis_ward', gain: isLethalThreat ? 8.5 : 5.5 };
     }
   }
 

@@ -21,8 +21,10 @@ export function canonicalJson(value) {
   return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
 }
 
+let fallbackEntropyCounter = 0;
+
 /**
- * Cryptographically strong random hex string.
+ * Cryptographically strong random hex string (zero Math.random usage for headless purity).
  * @param {number} byteLen
  * @returns {string}
  */
@@ -30,14 +32,16 @@ export function randomHex(byteLen = 16) {
   const bytes = new Uint8Array(byteLen);
   if (globalThis.crypto && globalThis.crypto.getRandomValues) {
     globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < byteLen; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
   }
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  let hex = '';
+  while (hex.length < byteLen * 2) {
+    fallbackEntropyCounter += 1;
+    hex += sha256HexSync(`dtl-entropy|${Date.now()}|${fallbackEntropyCounter}`);
+  }
+  return hex.slice(0, byteLen * 2);
 }
 
 /**

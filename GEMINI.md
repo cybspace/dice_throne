@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы над проектом
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.6.3`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.6.4`
 
 ---
 
@@ -25,10 +25,10 @@
 | Онлайн 1v1, `startapp`, AES-GCM, MQTT/WSS, Reconnect | `web/js/net/` (`room-codec.js`, `crypto-room.js`, `transport-wss.js`, `session-manager.js`) |
 | Разметка, тема и стили Dark Grimoire (`9:16`, 3D-кубы) | `web/index.html`, `web/css/tokens.css`, `web/css/styles.css` |
 | Отрисовка арены, 3D-кубов, витрин защиты/карт и Canvas 2D FX | `web/js/render/scene-renderer.js`, `web/js/render/particles.js` |
-| Инспектор/Книга/Карты CP, онлайн-лобби, 60с инструктаж | `web/js/ui/card-inspector.js`, `web/js/ui/duel-lobby.js`, `web/js/ui/tutorial.js` |
+| Инспектор/Книга/Карты CP, онлайн-лобби, 60с инструктаж | `web/js/ui/card-inspector.js`, `web/js/ui/duel-lobby.js`, `web/js/ui/tutorial.js`, `web/js/ui/dom-utils.js` |
 | Оркестратор, TMA Bridge, звук, ассеты, сохранение | `web/js/app.js`, `platform/telegram.js`, `audio/sfx.js`, `assets/asset-store.js`, `storage/save-store.js` |
 | Спрайты, портреты, фон стола, PWA-манифест и SW | `web/assets/icons/sprite.svg`, `web/assets/art/`, `web/assets/manifest.json`, `web/manifest.webmanifest`, `web/sw.js` |
-| Верификатор, браузерные тесты и CI-деплой на Pages | `tests/verify_project.py`, `web/test.html`, `web/tests/engine.test.js`, `.github/workflows/deploy-pages.yml` |
+| Верификатор, автоподъём версий, тесты и CI-деплой на Pages | `tests/verify_project.py`, `scripts/bump_version.py`, `web/test.html`, `web/tests/engine.test.js`, `.github/workflows/deploy-pages.yml` |
 
 ---
 
@@ -49,7 +49,7 @@
 1. **Zero-Build и headless-чистота:** не вводить сборщики; соблюдать полную изоляцию `web/js/engine/` от браузерных/сетевых API и `Math.random` (контракт — в [ARCHITECTURE.md §3](./ARCHITECTURE.md)).
 2. **Ленивый Telegram SDK:** запрещено добавлять синхронный `<script src="https://telegram.org/js/telegram-web-app.js">` в `web/index.html`.
 3. **Атомарное версионирование ESM и кэш SW (критично для Telegram WebView):**
-   - При **любой** правке кода в `web/` синхронно поднимать версию в `web/js/app.js` (`APP_VERSION`), `web/index.html` (`?v=` у CSS/JS, `#home-version` и **все записи в `<script type="importmap">`**), `web/sw.js` (`CACHE_NAME`, `ASSETS_CACHE_NAME`), `web/assets/manifest.json` (`appVersion`) и в шапках всех 4 документов (`GEMINI.md`, `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`) — сверяется автоматически в `tests/verify_project.py`.
+   - При **любой** правке кода в `web/` синхронно поднимать версию в `web/js/app.js` (`APP_VERSION`), `web/index.html` (`?v=` у CSS/JS, `#home-version` и **все записи в `<script type="importmap">`**), `web/sw.js` (`CACHE_NAME`, `ASSETS_CACHE_NAME`), `web/assets/manifest.json` (`appVersion`) и в шапках всех 4 документов (`GEMINI.md`, `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`) — удобно делать через `python scripts/bump_version.py vX.Y.Z` и сверять в `tests/verify_project.py`.
    - **Защита от Split-Brain ES Modules:** `?v=` только на `app.js` недостаточно — без `<script type="importmap">` в `web/index.html` Telegram WebView может смешать новый `app.js` со старыми вложенными модулями (`scene-renderer.js` и др.) из HTTP-кэша, что вызывает `TypeError` (например, некликабельный выбор героя). Каждый новый файл в `web/js/` обязан попадать и в `importmap`, и в `PRECACHE_ASSETS`.
    - **Запрет голого `cache.addAll()` в `web/sw.js` и перезапись HTTP-кэша WebView:** `cache.addAll()` читает из HTTP-кэша WebView (`max-age=600` GitHub Pages) и отравляет новый `CACHE_NAME` старым `index.html`, а `{ cache: 'no-store' }` не перезаписывает старый чистый `./` в HTTP-кэше (из-за чего после перезахода в Mini App версия откатывалась). Поэтому: precache и `navigate` в `sw.js` обходят HTTP-кэш через `?_swv=...` + `{ cache: 'no-store' }`; регистрация SW в `app.js` идёт с `?v=<APP_VERSION>`; `forceHardRefresh()` и `_warmHttpShellCacheOnce()` принудительно перезаписывают HTTP-кэш для `./`, `./index.html` и `./sw.js` через `{ cache: 'reload' }`; при несовпадении `assets/manifest.json#appVersion !== APP_VERSION` запускается самообновление с `sessionStorage`-защитой от цикла. Бюджет preload-ассетов `≤ 500 КБ`.
 4. **Градиенты в `web/assets/icons/sprite.svg`:** не вешать `style="display:none"` на корневой `<svg>` (держать `width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden"`) и объявлять все `<linearGradient>` / `<radialGradient>` в верхнеуровневом `<defs>`, а не внутри `<symbol>` — иначе Chrome/Safari/WebView не рисуют `url(#...)` в `<use>`.
@@ -68,5 +68,5 @@
   python tests/verify_project.py
   ```
 - **Ревизия документации (SSOT):** перед коммитом/пушем проверить, что все изменения правил/UX/архитектуры отражены в `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md` и `GEMINI.md`.
-- **Браузерные автотесты (`web/test.html`, 10/10):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
+- **Браузерные автотесты (`web/test.html`, 21/21 / 11 сьютов):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
 - **Деплой:** пуш в `main` автоматически запускает публикацию на GitHub Pages через `.github/workflows/deploy-pages.yml`.

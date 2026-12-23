@@ -39,7 +39,7 @@ export const TACTICAL_CARDS = [
     needsDie: true,
     needsDelta: false,
     shortEffect: 'Повернуть куб на 6',
-    description: 'Поворачивает любой 1 ваш куб на грань 6 (Топор или Свет).',
+    description: 'Поворачивает любой 1 ваш куб на грань 6 (Топор, Свет, Метеор или Яд).',
   },
   {
     id: 'aegis_ward',
@@ -81,14 +81,20 @@ export function getTotalCardCharges(cardCharges) {
 
 /**
  * Check if a player has at least one playable card for the given timing window
- * ('offense' | 'reaction'), considering both CP cost and remaining charges.
+ * ('offense' | 'reaction'), considering CP cost, charges, dice state, and active statuses.
  */
-export function hasPlayableCard(player, windowTiming, hasFiveDice = true) {
+export function hasPlayableCard(player, windowTiming, hasFiveDice = true, dice = null) {
   if (!player) return false;
   for (const card of TACTICAL_CARDS) {
     const timingOk = card.timing === 'both' || card.timing === windowTiming;
     if (!timingOk) continue;
     if (card.needsDie && !hasFiveDice) continue;
+    if (card.id === 'set_six' && Array.isArray(dice) && dice.length === 5 && dice.every((v) => v === 6)) {
+      continue;
+    }
+    if (card.id === 'aegis_ward' && (player.statuses?.armor || 0) > 0) {
+      continue;
+    }
     const left = player.cardCharges ? player.cardCharges[card.id] || 0 : 0;
     if (left > 0 && player.cp >= card.cost) return true;
   }

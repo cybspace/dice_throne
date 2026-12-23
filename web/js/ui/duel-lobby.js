@@ -5,6 +5,7 @@
 import { HERO_LIST } from '../data/heroes.js';
 import { getPresetById } from '../data/presets.js';
 import { svgIcon } from '../assets/asset-store.js';
+import { escapeHtml } from './dom-utils.js';
 
 export class DuelLobbyUI {
   constructor(callbacks) {
@@ -143,12 +144,4 @@ export function renderHeroCardMarkup(hero, selected = false, locked = false) {
       <span class="hero-def-line">Защита (${hero.defenseDice}): ${hero.defenseSummary}</span>
     </button>
   `;
-}
-
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

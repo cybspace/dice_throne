@@ -13,6 +13,7 @@ import { TACTICAL_CARDS } from '../data/cards.js';
 import { evaluateSkills } from '../engine/combo-matcher.js';
 import { PHASES } from '../engine/actions.js';
 import { svgIcon } from '../assets/asset-store.js';
+import { escapeHtml } from './dom-utils.js';
 
 export class CardInspector {
   constructor() {
@@ -154,8 +155,9 @@ export class CardInspector {
         card.id === 'set_six' &&
         state.dice.length === 5 &&
         state.dice.every((v) => v === 6);
+      const hasArmor = card.id === 'aegis_ward' && (player.statuses?.armor || 0) > 0;
       const enoughCp = player.cp >= card.cost;
-      const playable = !spent && canAct && timingOk && diceOk && !allSixes && enoughCp;
+      const playable = !spent && canAct && timingOk && diceOk && !allSixes && !hasArmor && enoughCp;
 
       const timingLabel =
         card.timing === 'offense'
@@ -170,6 +172,7 @@ export class CardInspector {
       else if (!canAct) btnLabel = 'Чужой ход';
       else if (lockedAfterReaction) btnLabel = 'Заблокировано';
       else if (!timingOk) btnLabel = isReaction ? 'Не в реакцию' : 'Не сейчас';
+      else if (hasArmor) btnLabel = 'Броня уже есть';
       else if (!enoughCp) btnLabel = `Нужно ${card.cost} CP`;
       else if (!diceOk) btnLabel = 'Сначала бросок';
       else if (allSixes) btnLabel = 'Все кубы = 6';
@@ -209,12 +212,4 @@ export class CardInspector {
 
     this.backdrop.classList.add('open');
   }
-}
-
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

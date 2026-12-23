@@ -10,6 +10,7 @@ import { getCardById, getTotalCardCharges, hasPlayableCard } from '../data/cards
 import { evaluateSkills } from '../engine/combo-matcher.js';
 import { PHASES, getExpectedActor } from '../engine/actions.js';
 import { svgIcon } from '../assets/asset-store.js';
+import { escapeHtml } from '../ui/dom-utils.js';
 
 // Expressive 3D isometric angles so every bone die shows crisp 3D depth & bevels on the oak table
 const FACE_ANGLES = {
@@ -31,12 +32,16 @@ export class SceneRenderer {
     this._lastDiceValues = [];
     this.emoteBarOpen = false;
 
-    // Persistent 3D dice state for smooth multi-axis rolling
+    // Persistent 3D dice, VS player cards, and 6 skill rows (no full innerHTML thrashing)
     this.diceDomHeroId = null;
     this.diceDomCount = 0;
     this.spinCycles = [0, 0, 0, 0, 0];
     this.pendingBounceIndices = [];
     this.bubbleTimers = { left: null, right: null };
+    this.cardNodes = { left: null, right: null };
+    this.skillDomHeroId = null;
+    this.skillNodes = [];
+    this._currentSkillsHero = null;
 
     this.els = {
       arena: document.getElementById('screen-arena'),
@@ -119,6 +124,31 @@ export class SceneRenderer {
     this.els.btnDockBook?.addEventListener('click', () => this.cb.onOpenBook());
     this.els.btnDockChat?.addEventListener('click', () => this.cb.onOpenChat());
     this.els.btnDockSettings?.addEventListener('click', () => this.cb.onOpenSettings());
+
+    // Delegated status badge clicks on both VS player cards
+    const onCardClick = (e) => {
+      const btn = e.target.closest('[data-status-id]');
+      if (btn) this.cb.onInspectStatus(btn.dataset.statusId);
+    };
+    this.els.cardLeft?.addEventListener('click', onCardClick);
+    this.els.cardRight?.addEventListener('click', onCardClick);
+
+    // Delegated clicks on the 6 persistent skill strips
+    this.els.skillRows?.addEventListener('click', (e) => {
+      const applyBtn = e.target.closest('[data-apply-skill]');
+      if (applyBtn) {
+        e.stopPropagation();
+        this.cb.onApplySkill(applyBtn.dataset.applySkill);
+        return;
+      }
+      const row = e.target.closest('[data-inspect-skill]');
+      if (row && this._currentSkillsHero) {
+        const found = this._currentSkillsHero.skills.find(
+          (s) => s.id === row.dataset.inspectSkill
+        );
+        if (found) this.cb.onInspectSkill(this._currentSkillsHero, found);
+      }
+    });
   }
 
   resetTurnSelection() {
@@ -217,6 +247,7 @@ export class SceneRenderer {
       isSpectator,
       canAct,
       timerSample,
+      mode,
       unreadChat,
       reconnectInfo,
       briefingPause,
@@ -233,6 +264,7 @@ export class SceneRenderer {
     if (!selfHero || !oppHero) return;
 
     const expectedActor = getExpectedActor(state);
+    const showNick = mode === 'online' || selfHero.id === oppHero.id;
 
     this.els.spectatorPill.classList.toggle('visible', Boolean(isSpectator));
     if (reconnectInfo && reconnectInfo.visible) {
@@ -242,13 +274,14 @@ export class SceneRenderer {
       this.els.reconnectBanner.classList.remove('visible');
     }
 
-    // 1. Top Gothic VS Header
+    // 1. Top Gothic VS Header (persistent DOM nodes so HP CSS transitions animate smoothly)
     this._renderPlayerCard(this.els.cardLeft, {
       player: selfP,
       hero: selfHero,
       name: names[selfIdx],
       isActive: expectedActor === selfIdx,
       side: 'left',
+      showNick,
     });
 
     this._renderPlayerCard(this.els.cardRight, {
@@ -257,6 +290,7 @@ export class SceneRenderer {
       name: names[oppIdx],
       isActive: expectedActor === oppIdx,
       side: 'right',
+      showNick,
     });
 
     this.els.roundLabel.textContent = `РАУНД ${state.roundNumber || 1}`;
@@ -307,8 +341,8 @@ export class SceneRenderer {
       state.phase === PHASES.REACTION_WINDOW && 1 - state.activePlayer === selfIdx;
     const canPlayAnyCard =
       canAct &&
-      ((isSelfOffense && hasPlayableCard(selfP, 'offense', hasFiveDice)) ||
-        (isSelfReaction && hasPlayableCard(selfP, 'reaction', hasFiveDice)));
+      ((isSelfOffense && hasPlayableCard(selfP, 'offense', hasFiveDice, state.dice)) ||
+        (isSelfReaction && hasPlayableCard(selfP, 'reaction', hasFiveDice, state.dice)));
     const totalCardsLeft = getTotalCardCharges(selfP.cardCharges);
 
     const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
@@ -366,53 +400,108 @@ export class SceneRenderer {
     bar.classList.toggle('open', this.emoteBarOpen);
   }
 
-  _renderPlayerCard(el, { player, hero, name, isActive, side }) {
-    el.className = `player-card ${side}${isActive ? ' active-turn' : ''}`;
-    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+  _ensurePlayerCardNodes(el, side) {
+    if (this.cardNodes[side]) return this.cardNodes[side];
+    el.innerHTML = `
+      <div class="portrait-frame">
+        <img class="portrait-img" src="" alt="" />
+        <span class="portrait-status-fx" aria-hidden="true" style="display:none"></span>
+        <svg class="portrait-frame-svg" aria-hidden="true"><use href="#ui-portrait-frame"></use></svg>
+        <div class="portrait-statuses" style="display:none"></div>
+      </div>
+      <div class="player-info">
+        <span class="player-name"></span>
+        <div class="hp-bar-track">
+          <div class="hp-bar-inner">
+            <div class="hp-bar-fill" style="width:100%"></div>
+            <div class="hp-bar-text"></div>
+          </div>
+        </div>
+        <div class="player-bottom-meta">
+          <span class="cp-plaque"><span class="cp-plaque-rim"><span class="cp-plaque-inner"></span></span></span>
+          <span class="player-nick" style="display:none"></span>
+        </div>
+      </div>
+    `;
+    const nodes = {
+      portraitImg: el.querySelector('.portrait-img'),
+      portraitFx: el.querySelector('.portrait-status-fx'),
+      statusesWrap: el.querySelector('.portrait-statuses'),
+      nameEl: el.querySelector('.player-name'),
+      hpFill: el.querySelector('.hp-bar-fill'),
+      hpText: el.querySelector('.hp-bar-text'),
+      cpInner: el.querySelector('.cp-plaque-inner'),
+      nickEl: el.querySelector('.player-nick'),
+      heroId: null,
+      statusSig: '',
+      fxSig: '',
+    };
+    this.cardNodes[side] = nodes;
+    return nodes;
+  }
 
-    const activeStatuses = Object.entries(player.statuses).filter(([, count]) => count > 0);
-    const statusHtml = activeStatuses
-      .map(([id, count]) => {
-        const def = getStatusDef(id);
-        if (!def) return '';
-        const countBadge = count > 1 ? `<span class="portrait-status-count">${count}</span>` : '';
-        const title = count > 1 ? `${def.name} (${count})` : def.name;
-        return `<button type="button" class="portrait-status-badge ${id}" data-status-id="${id}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${svgIcon(def.icon)}${countBadge}</button>`;
-      })
-      .join('');
+  _renderPlayerCard(el, { player, hero, name, isActive, side, showNick }) {
+    const nodes = this._ensurePlayerCardNodes(el, side);
+    el.className = `player-card ${side}${isActive ? ' active-turn' : ''}`;
+
+    if (nodes.heroId !== hero.id) {
+      nodes.heroId = hero.id;
+      nodes.portraitImg.src = hero.portraitUrl;
+      nodes.portraitImg.alt = hero.name;
+      nodes.nameEl.textContent = hero.name;
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+    nodes.hpFill.style.width = `${hpPct}%`;
+    nodes.hpText.textContent = `${player.hp}/${player.maxHp}`;
+    nodes.cpInner.textContent = `${player.cp} CP`;
+
+    const cleanName = String(name || '').trim();
+    if (showNick && cleanName && cleanName.toLowerCase() !== hero.name.toLowerCase()) {
+      nodes.nickEl.textContent = cleanName;
+      nodes.nickEl.title = cleanName;
+      nodes.nickEl.style.display = '';
+    } else {
+      nodes.nickEl.style.display = 'none';
+    }
 
     const fxClasses = [];
     if (player.statuses.burn > 0) fxClasses.push('fx-burn');
     if (player.statuses.poison > 0) fxClasses.push('fx-poison');
     if (player.statuses.bleed > 0) fxClasses.push('fx-bleed');
-    const portraitFxHtml = fxClasses.length
-      ? `<span class="portrait-status-fx ${fxClasses.join(' ')}" aria-hidden="true"></span>`
-      : '';
+    const fxSig = fxClasses.join(' ');
+    if (fxSig !== nodes.fxSig) {
+      nodes.fxSig = fxSig;
+      if (fxSig) {
+        nodes.portraitFx.className = `portrait-status-fx ${fxSig}`;
+        nodes.portraitFx.style.display = '';
+      } else {
+        nodes.portraitFx.className = 'portrait-status-fx';
+        nodes.portraitFx.style.display = 'none';
+      }
+    }
 
-    el.innerHTML = `
-      <div class="portrait-frame">
-        <img class="portrait-img" src="${hero.portraitUrl}" alt="${hero.name}" />
-        ${portraitFxHtml}
-        <svg class="portrait-frame-svg" aria-hidden="true"><use href="#ui-portrait-frame"></use></svg>
-        ${statusHtml ? `<div class="portrait-statuses">${statusHtml}</div>` : ''}
-      </div>
-      <div class="player-info">
-        <span class="player-name">${escapeHtml(hero.name)}</span>
-        <div class="hp-bar-track">
-          <div class="hp-bar-inner">
-            <div class="hp-bar-fill" style="width:${hpPct}%"></div>
-            <div class="hp-bar-text">${player.hp}/${player.maxHp}</div>
-          </div>
-        </div>
-        <div class="player-bottom-meta">
-          <span class="cp-plaque"><span class="cp-plaque-rim"><span class="cp-plaque-inner">${player.cp} CP</span></span></span>
-        </div>
-      </div>
-    `;
-
-    el.querySelectorAll('[data-status-id]').forEach((btn) => {
-      btn.addEventListener('click', () => this.cb.onInspectStatus(btn.dataset.statusId));
-    });
+    const activeStatuses = Object.entries(player.statuses).filter(([, count]) => count > 0);
+    const statusSig = activeStatuses.map(([id, c]) => `${id}:${c}`).join(',');
+    if (statusSig !== nodes.statusSig) {
+      nodes.statusSig = statusSig;
+      if (activeStatuses.length > 0) {
+        nodes.statusesWrap.innerHTML = activeStatuses
+          .map(([id, count]) => {
+            const def = getStatusDef(id);
+            if (!def) return '';
+            const countBadge =
+              count > 1 ? `<span class="portrait-status-count">${count}</span>` : '';
+            const title = count > 1 ? `${def.name} (${count})` : def.name;
+            return `<button type="button" class="portrait-status-badge ${id}" data-status-id="${id}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${svgIcon(def.icon)}${countBadge}</button>`;
+          })
+          .join('');
+        nodes.statusesWrap.style.display = '';
+      } else {
+        nodes.statusesWrap.innerHTML = '';
+        nodes.statusesWrap.style.display = 'none';
+      }
+    }
   }
 
   /** Build or reuse persistent 3D 6-face bone dice DOM nodes so CSS 3D spins animate fluidly! */
@@ -717,7 +806,8 @@ export class SceneRenderer {
       } else if (isDefensePhase && state.pendingSkill) {
         const atk = state.players[state.activePlayer];
         const enragedBonus = (atk.statuses?.enraged || 0) * 2;
-        const raw = (state.pendingSkill.effect?.damage || 0) + enragedBonus;
+        const fireBonus = atk.statuses?.fire_mastery || 0;
+        const raw = (state.pendingSkill.effect?.damage || 0) + enragedBonus + fireBonus;
         subEl.className = 'stage-sub-info visible defense-hint';
         subEl.textContent = `Атака «${state.pendingSkill.skill.name}» (${raw} ур.) · ${defenderHero.defenseSummary}`;
       } else {
@@ -756,63 +846,87 @@ export class SceneRenderer {
     }
   }
 
-  _renderSkillRows(hero, evalItems, { canApplySkill, hasRolled = true }) {
-    this.els.skillRows.innerHTML = evalItems
-      .map((item) => {
-        const s = item.skill;
-        const cls = ['skill-strip'];
-        if (item.matched) cls.push('ready');
-        else if (item.nearMiss) cls.push('near-miss');
-        if (s.ultimate) cls.push('ultimate');
-
-        const effectShort =
-          item.matched && item.effect?.damage
-            ? `${item.effect.damage} ур.${s.unblockable ? ' небл.' : ''}`
-            : s.shortEffect;
-
-        const readyChip = item.matched ? '<span class="ready-chip">ГОТОВО</span>' : '';
-        const rightHtml = item.matched
-          ? canApplySkill
-            ? `<button type="button" class="btn-apply-inline" data-apply-skill="${s.id}">ПРИМЕНИТЬ</button>`
-            : ''
-          : hasRolled
-            ? `<span class="missing-hint ${item.hintTone}">${item.missingHint}</span>`
-            : '';
-
-        return `
-          <div class="${cls.join(' ')}" data-inspect-skill="${s.id}">
+  _ensureSkillNodes(hero) {
+    if (this.skillDomHeroId === hero.id && this.skillNodes.length === hero.skills.length) {
+      return;
+    }
+    this.skillDomHeroId = hero.id;
+    this.els.skillRows.innerHTML = hero.skills
+      .map(
+        (s) => `
+          <div class="skill-strip${s.ultimate ? ' ultimate' : ''}" data-inspect-skill="${s.id}">
             <div class="skill-strip-left">
               <div class="skill-strip-ico">${svgIcon(s.icon)}</div>
               <div class="skill-strip-text">
                 <div class="skill-strip-row1">
-                  ${readyChip}
-                  <span class="skill-strip-name">${s.name}</span>
+                  <span class="ready-chip" style="display:none">ГОТОВО</span>
+                  <span class="skill-strip-name">${escapeHtml(s.name)}</span>
                 </div>
                 <div class="skill-strip-row2">
-                  <span class="skill-strip-req">${s.shortReq}</span>
-                  <span class="skill-strip-eff">· ${effectShort}</span>
+                  <span class="skill-strip-req">${escapeHtml(s.shortReq)}</span>
+                  <span class="skill-strip-eff">· ${escapeHtml(s.shortEffect)}</span>
                 </div>
               </div>
             </div>
-            <div class="skill-strip-right">${rightHtml}</div>
+            <div class="skill-strip-right"></div>
           </div>
-        `;
-      })
+        `
+      )
       .join('');
 
-    this.els.skillRows.querySelectorAll('[data-apply-skill]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.cb.onApplySkill(btn.dataset.applySkill);
-      });
-    });
+    this.skillNodes = Array.from(this.els.skillRows.querySelectorAll('.skill-strip')).map((row) => ({
+      row,
+      readyChip: row.querySelector('.ready-chip'),
+      effEl: row.querySelector('.skill-strip-eff'),
+      rightEl: row.querySelector('.skill-strip-right'),
+      rightSig: '',
+      effText: '',
+    }));
+  }
 
-    this.els.skillRows.querySelectorAll('[data-inspect-skill]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const found = evalItems.find((it) => it.skill.id === row.dataset.inspectSkill);
-        if (found) this.cb.onInspectSkill(hero, found.skill);
-      });
-    });
+  _renderSkillRows(hero, evalItems, { canApplySkill, hasRolled = true }) {
+    this._currentSkillsHero = hero;
+    this._ensureSkillNodes(hero);
+
+    for (let i = 0; i < evalItems.length; i++) {
+      const item = evalItems[i];
+      const node = this.skillNodes[i];
+      if (!node) continue;
+      const s = item.skill;
+
+      node.row.classList.toggle('ready', item.matched);
+      node.row.classList.toggle('near-miss', !item.matched && item.nearMiss);
+      node.readyChip.style.display = item.matched ? '' : 'none';
+
+      const effectShort =
+        item.matched && item.effect?.damage
+          ? `· ${item.effect.damage} ур.${s.unblockable ? ' небл.' : ''}`
+          : `· ${s.shortEffect}`;
+      if (node.effText !== effectShort) {
+        node.effText = effectShort;
+        node.effEl.textContent = effectShort;
+      }
+
+      let rightSig = '';
+      if (item.matched) {
+        rightSig = canApplySkill ? `apply:${s.id}` : 'empty';
+      } else if (hasRolled) {
+        rightSig = `hint:${item.hintTone}:${item.missingHint}`;
+      } else {
+        rightSig = 'empty';
+      }
+
+      if (node.rightSig !== rightSig) {
+        node.rightSig = rightSig;
+        if (item.matched && canApplySkill) {
+          node.rightEl.innerHTML = `<button type="button" class="btn-apply-inline" data-apply-skill="${s.id}">ПРИМЕНИТЬ</button>`;
+        } else if (!item.matched && hasRolled) {
+          node.rightEl.innerHTML = `<span class="missing-hint ${item.hintTone}">${escapeHtml(item.missingHint)}</span>`;
+        } else {
+          node.rightEl.innerHTML = '';
+        }
+      }
+    }
   }
 
   _renderCta(state, { canAct, isSpectator, briefingPause, evals }) {
@@ -897,12 +1011,4 @@ export class SceneRenderer {
       }
     }
   }
-}
-
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

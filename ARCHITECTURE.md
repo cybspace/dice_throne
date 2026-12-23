@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.6.3` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.6.4` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -31,7 +31,7 @@ web/js/
 
 - **`heroes.js`:** экспорты `HEROES` (`berserker`, `paladin`, `pyromancer`, `shadow`), `HERO_LIST`, `getHeroById(id)`, `getHeroFace(hero, value)`, `getSymbolLabel(hero, symbol)`. Схема героя: `portraitUrl`, `crestIcon`, `defenseDice`, `defenseSummary`, `defenseRules` (поддерживает `block`, `counter`, `heal`, `cp`, `selfStatus`), `faces[6]` (`value`, `symbol`, `label`, `shortLabel`, `icon`), `emotes[5]` (`id`, `label`, `icon`, `text`), `skills[6]` (`matcher`, `effect`, `kind`, `unblockable`, `ultimate`).
 - **`presets.js`:** экспорты `PRESETS`, `PRESET_LIST`, `getPresetById(id)`, `getPresetByCode(code)` (числовой код пресета используется в компактном токене `room-codec.js`).
-- **`cards.js`:** экспорты `TACTICAL_CARDS`, `getCardById(id)`, `createInitialCardCharges()`, `getTotalCardCharges(map)`, `hasPlayableCard(player, timing, hasFiveDice)`.
+- **`cards.js`:** экспорты `TACTICAL_CARDS`, `getCardById(id)`, `createInitialCardCharges()`, `getTotalCardCharges(map)`, `hasPlayableCard(player, timing, hasFiveDice, dice)` (исключает `aegis_ward` при уже активной Броне и `set_six` при всех шестёрках).
 - **`statuses.js`:** экспорты `STATUSES`, `getStatusDef(id)` (`bleed`, `burn`, `poison`, `enraged`, `fire_mastery`, `armor`, `evasive`).
 
 ---
@@ -47,27 +47,28 @@ web/js/
 - **Ключевые коды отказов `validateAction` для `PLAY_CARD`:**
   - `NO_CARD_CHARGES` — исчерпаны заряды карты;
   - `NOT_ENOUGH_CP` — не хватает `CP`;
+  - `ARMOR_ALREADY_ACTIVE` — запрет сжигания «Эгиды» при уже активной Броне;
   - `DICE_LOCKED_AFTER_REACTION` — атакующему запрещено играть карты модификации после того, как защитник отреагировал в текущий ход (`state.reactionUsedThisTurn === true`).
 
 ### 3.2. Детерминизм, события и AI (`game-engine.js`, `rng.js`, `combo-matcher.js`, `clock.js`, `commit-reveal.js`, `ai-bot.js`)
-- **PRNG и хеш состояния:** `mulberry32(matchSeed)` (`rng.js`) + `fnv1a32Hex` в `computeStateHash(state)` (хеширует `seq`, `presetId`, `phase`, `turnNumber`, `activePlayer`, `rngState`, `rollsLeft`, `dice`, `held`, `defenseDice`, `reactionUsedThisTurn`, `pendingSkill`, `winner`, `draw`, `players[*].{heroId, hp, cp, cardCharges, statuses}`). Состояние сериализуется через `exportSnapshot()` / `importSnapshot()`.
-- **Окно реакции:** открывается в `_handleSelectSkill` только при `!reactionUsedThisTurn && hasPlayableCard(defender, 'reaction', dice.length === 5)`.
+- **PRNG и хеш состояния:** `mulberry32(matchSeed)` (`rng.js`) + `fnv1a32Hex` в `computeStateHash(state)` (хеширует `seq`, `presetId`, `phase`, `turnNumber`, `activePlayer`, `rngState`, `rollsLeft`, `dice`, `held`, `defenseDice`, `reactionUsedThisTurn`, `pendingSkill`, `winner`, `draw`, `players[*].{heroId, hp, cp, cardCharges, statuses}`). Состояние сериализуется через `exportSnapshot()` / `importSnapshot()`; быстрое целевое копирование `cloneState()` и zero-alloc `peekState()` для частых проверок таймера.
+- **Окно реакции:** открывается в `_handleSelectSkill` только при `!reactionUsedThisTurn && hasPlayableCard(defender, 'reaction', dice.length === 5, dice)`.
 - **События `EventBus` (`engine.subscribe`):** `HERO_SELECTED`, `MATCH_STARTED`, `TURN_STARTED`, `UPKEEP_DOT` (`bleed` / `burn` / `poison`), `DICE_ROLLED`, `ROLLING_FINISHED`, `CARD_PLAYED` (`oldVal`, `newVal`, `oldFaceLabel`, `newFaceLabel`, `diceSnapshot`, `offenseHeroId`, `inReaction`, `outcome: 'disrupted'|'survived'|'modified'|'buff'`, `disruptedName`, `survivedName`), `SKILL_DISRUPTED`, `SKILL_SELECTED`, `REACTION_OPENED`, `REACTION_PASSED`, `DEFENSE_OPENED`, `DEFENSE_ROLLED` (`defender`, `dice`, `outcome` с `selfStatuses`), `COMBAT_RESOLVED` (`rawDamage`, `blocked`, `armorMitigated`, `evaded`, `evadeRoll`, `finalDamage`, `counterDamage`, `attackerHeal`, `defenderHeal`, `cpGained`, `unblockable`, `ultimate`), `MATCH_ENDED`.
-- **Таймер (`clock.js`):** чистый детерминированный `TurnTimer` (поддержка паузы для инструктажа, `sample()` возвращает `{ active, remainingMs, remainingSec, ratio, expired }`). В `app.js` таймер работает во всех режимах (`online`, `ai`, `hotseat`) и по истечении отправляет `TIMEOUT_AUTO`, закрывая инспектор и выбор цели карты.
-- **AI (`ai-bot.js`):** полный перебор `2^5 = 32` масок `held` по EV (точный перебор исходов для 1–2 перебрасываемых кубов, эвристика для 3–5 с динамическим определением стрита ульты героя), учёт `cardCharges`, `reactionUsedThisTurn` и всех 7 статусов (`bleed`, `burn`, `poison`, `enraged`, `fire_mastery`, `armor`, `evasive`).
+- **Таймер (`clock.js`):** чистый детерминированный `TurnTimer` (`sample()` возвращает `{ active, remainingMs, remainingSec, ratio, expired }`). В `app.js` таймер работает во всех режимах (`online`, `ai`, `hotseat`) и по истечении отправляет `TIMEOUT_AUTO` (в онлайне ожидающий игрок также может детерминированно завершить зависший ход соперника через `session.sendTimeoutAuto()` после grace-буфера), закрывая инспектор и выбор цели карты.
+- **AI (`ai-bot.js`):** полный перебор `2^5 = 32` масок `held` по EV поверх быстрого без-аллокационного `evaluateMatchesFast` (`combo-matcher.js`), динамический расчёт матожидания блока/ответки из `defenseRules` соперника, поддержка всех 4 карт (`shift_die`, `reroll_one`, `set_six`, `aegis_ward` с учётом баффов атакующего и летала), `cardCharges`, `reactionUsedThisTurn` и всех 7 статусов (`bleed`, `burn`, `poison`, `enraged`, `fire_mastery`, `armor`, `evasive`).
 
 ---
 
 ## 4. Serverless Online 1v1 (`web/js/net/` и `web/js/storage/save-store.js`)
 
 - **`room-codec.js`:** кодирует `{ v, roomId, roomKeyHex, presetId }` в строгий Base64URL токен `startapp` длиной `≤ 512` символов.
-- **`crypto-room.js`:** шифрование `AES-128-GCM` (Web Crypto API) на базе `roomKeyHex` из токена комнаты — реле-брокер не имеет доступа к содержимому ходов и эмоций.
-- **`transport-wss.js`:** Multi-Relay **MQTT 3.1.1 over WSS** (4 публичных брокера, приоритетный — стандартный порт `443` `wss://mqtt.eclipseprojects.io/mqtt` для прохождения VPN/файрволов, резерв: `broker.emqx.io:8084`, `broker.hivemq.com:8884`, `test.mosquitto.org:8081`) + локальное зеркало `BroadcastChannel` для мгновенного обмена между вкладками одного браузера.
+- **`crypto-room.js`:** шифрование `AES-128-GCM` (Web Crypto API) на базе `roomKeyHex` из токена комнаты — реле-брокер не имеет доступа к содержимому ходов и эмоций; XOR-фоллбэк (`e: 0`) запрещён при доступном `SubtleCrypto` (защита от downgrade).
+- **`transport-wss.js`:** Multi-Relay **MQTT 3.1.1 over WSS** (4 публичных брокера, приоритетный — стандартный порт `443` `wss://mqtt.eclipseprojects.io/mqtt` для прохождения VPN/файрволов, резерв: `broker.emqx.io:8084`, `broker.hivemq.com:8884`, `test.mosquitto.org:8081`) + локальное зеркало `BroadcastChannel`; per-socket сборка фрагментированных MQTT-фреймов (`parseMqttStream`), дедупликация сырого шифротекста до `AES-GCM decrypt`, exponential backoff с паузой в офлайне/фоне.
 - **`session-manager.js`:**
-  - Роли: `P1` (хост), `P2` (соперник), `Spectator` (3-й+ участник).
+  - Роли: `P1` (хост), `P2` (соперник), `Spectator` (3-й+ участник; уникальный учёт зрителей через `Set`).
   - Честный старт: `Commit-Reveal` (`SHA-256`) общего `matchSeed` и слепого выбора героев (`HERO_COMMIT` / `HERO_REVEAL`).
-  - Эфемерные сигналы без инкремента `seq`: `PREVIEW_HOLD` (живые цепи на кубах соперника), `CHAT` (E2EE эмоции) и `BRIEFING_READY` (синхронизация готовности после 60-секундного инструктажа с идемпотентной переотправкой в `handshakeTimer` каждые `1.5 с`, эхо-подтверждением, передачей `briefingReady` в `SYNC_STATE` и автозавершением при `seq > 2`).
-  - Reconnect: `PING`/`PONG`, баннер переподключения с кнопкой `claimDisconnectWin`, сохранение `actionLog[]` в `localStorage`, восстановление через `SYNC_REQ` / `SYNC_STATE` с защитой от отката состояния (`incomingSeq < currentSeq` игнорируется).
+  - Эфемерные сигналы без инкремента `seq`: `PREVIEW_HOLD` (живые цепи на кубах соперника с проверкой `senderId`), `CHAT` (E2EE эмоции) и `BRIEFING_READY` (синхронизация готовности после 60-секундного инструктажа с идемпотентной переотправкой в `handshakeTimer` каждые `1.5 с`, эхо-подтверждением, передачей `briefingReady` в `SYNC_STATE` и автозавершением при `seq > 2`).
+  - Безопасность и Reconnect: `PING`/`PONG`, баннер переподключения с кнопкой `claimDisconnectWin`, `sendTimeoutAuto()` для детерминированного продвижения зависшего хода соперника, проверка авторизации `senderId` для `ACTION` и валидация `actionLog`/`stateHash` на изолированном `GameEngine` перед принятием `SYNC_STATE`, сохранение `actionLog[]` в `localStorage`, защита от отката состояния (`incomingSeq < currentSeq` игнорируется).
 - **`save-store.js`:** вне Telegram генерирует **per-tab `clientId` в `sessionStorage`**, чтобы 2 вкладки одного браузера получали разные идентификаторы и могли играть друг с другом.
 
 ---
@@ -78,14 +79,14 @@ web/js/
   - Контейнер `#app-shell` (`max-width: 440px`, портретная сетка `9:16`), отступы вырезов через `--tg-safe-top` / `--tg-safe-bottom`; `#screen-arena` жёстко фиксирован по ширине `grid-template-columns: minmax(0, 1fr)` с `overflow: hidden` на `.skills-panel`/`.skill-strip` и фиксированной `height: 44px` у `#btn-primary-cta` (до 1-го броска правый слот полоски скилла не дублирует `shortReq`), чтобы размеры арены и `.dice-stage` никогда не «прыгали» между состояниями.
   - Ключевые зоны арены: `.vs-header` (`#vs-card-left/right` с наложенными на портрет кликабельными бейджами `.portrait-statuses` и DoT-аурой `.portrait-status-fx`, `#vs-timer`, `#vs-round-label`, `#emote-bubble-left/right`), `.dice-stage` (`#dice-row` — единственный flow-элемент с `z-index: 4`, а все всплывающие плашки `#stage-title`, `#reaction-bar` (занимает верхний край `top: 5px` в 1 строку вместо скрываемого `#stage-title`, не перекрывая цифры 1-го ряда кубов), `#spectator-pill`, `#reconnect-banner`, `#briefing-pause-banner`, `#stage-sub-info`, `#card-picker-bar` строго `position: absolute` с `z-index: 14–19` поверх кубов без сдвига геометрии), `.skill-rows` (`50px` полоски), `.action-slot` (`#btn-primary-cta`, `#btn-action-cards`, оверлей `#emote-bar` с `position: absolute; inset: 0`), `.bottom-dock`.
 - **`SceneRenderer` (`render/scene-renderer.js`) и витрины (`app.js`):**
-  - Постоянные DOM-узлы 3D 6-гранных кубов (`preserve-3d`, `3 + 2` в атаке, `.defense-row` в защите), накладка `#ui-chain-lock`, бейдж `.die3d-badge` под каждым кубом.
+  - Постоянные DOM-узлы для 3D 6-гранных кубов (`preserve-3d`, `3 + 2` в атаке, `.defense-row` в защите), карточек игроков `.player-card` (сохраняет плавную CSS-анимацию `.hp-bar-fill` и не сбрасывает DoT-ауры, отображает никнейм `.player-nick` в онлайне/зеркальных матчапах) и 6 полосок умений `.skill-strip` с делегированными кликами; накладка `#ui-chain-lock`, бейдж `.die3d-badge` под каждым кубом.
   - `cardShowcase` (`1.7–2.1 с`): подсветка `.card-affected` и вращение целевого куба при `shift_die` / `reroll_one` / `set_six`; переходы фаз и ход AI ждут завершения витрины.
-  - `defenseShowcase` (`2.8 с`): удержание кубов защиты с покомпонентными бейджами и формулой урона; `.spell-banner` позиционирован на `top: 60%`; тап по столу или `#btn-primary-cta` досрочно закрывает витрину.
+  - `defenseShowcase` (`2.8 с`): удержание кубов защиты с покомпонентными бейджами и формулой урона (в превью защиты учитываются `enraged` и `fire_mastery`); `.spell-banner` позиционирован на `top: 60%`; тап по столу или `#btn-primary-cta` досрочно закрывает витрину.
   - Отображение `#vs-timer` строго при `timerSample.active === true` в виде простого убывающего числа (`45`, `25`, `7`…) в кованой плашке над `VS` (без SVG песочных часов); тики `250 мс` обновляют только таймер и полоску реакции через легковесный `SceneRenderer.updateTimer()` (а паузу ожидания соперника — через `SceneRenderer.updateBriefingPauseTimer()`) без полной перерисовки DOM.
   - Выбор цели карты `CP`: для всех кубовых карт (`reroll_one`, `shift_die`, `set_six`) до тапа по кубу поле с костями не меняется (без верхних/нижних плашек и подсветки кубов) — меняется только пиктограмма и состояние `.card-armed` на кнопке `#btn-action-cards` (повторный клик отменяет выбор); `reroll_one`, `set_six` (на гранях `1–5`; клик по уже стоящей `6` вызывает `onInvalidCardTarget` без снятия выбора) и крайние грани `1`/`6` у `shift_die` применяются мгновенно по клику на куб без подтверждения, а `#card-picker-bar` с `-1`/`+1` появляется только после выбора грани `2–5`.
-- **Эффекты и звук:** `ParticleFX` (`render/particles.js` — Canvas 2D анимации скиллов + screen shake), `SoundEngine` (`audio/sfx.js` — процедурный Web Audio синтезатор, `suspend()` при сворачивании).
-- **UI-контроллеры (`web/js/ui/`):** `CardInspector` (`card-inspector.js` — инспектор скиллов/статусов, Книга умений и 3-строчное окно карт `CP` с бейджем `X/5 CP`, тегом тайминга и причиной недоступности на кнопках, включая `Пауза` и `Все кубы = 6`), `DuelLobbyUI` (`duel-lobby.js` — компактная сетка выбора 4 героев `2×2`), `InteractiveTutorial` (`tutorial.js` — ставит на паузу `TurnTimer` и AI; в онлайне автозапуск только на новом матче при `!isSpectator && seq <= 2 && !isBriefingBothReady()`, а при раннем закрытии включает оверлей-паузу `#briefing-pause-banner` со страховочным лимитом `63 с` до получения `BRIEFING_READY` соперника).
-- **Ассеты (`assets/asset-store.js`, `web/assets/manifest.json`):** разовая инъекция `sprite.svg` в DOM с cache-bust `?v=<APP_VERSION>` + `{ cache: 'no-store' }` (и офлайн-фоллбэком на кэш SW, чтобы WebView никогда не отдавал старый спрайт после релиза) + `img.decode()` preload для `arena_tavern.jpg` и 4 портретов (`portrait_berserker.jpg`, `portrait_paladin.jpg`, `portrait_pyromancer.jpg`, `portrait_shadow.jpg`). Текущий объём preload — **`140.8 КБ`** при бюджете **`≤ 500 КБ`**.
+- **Эффекты и звук:** `ParticleFX` (`render/particles.js` — Canvas 2D анимации скиллов с многослойными штрихами без тяжёлого `shadowBlur` + screen shake), `SoundEngine` (`audio/sfx.js` — процедурный Web Audio синтезатор с предсозданным буфером шума, `suspend()` при сворачивании и авто-возобновлением при возврате фокуса/тапе).
+- **UI-контроллеры (`web/js/ui/`):** `dom-utils.js` (единый `escapeHtml` для всех UI и `app.js`), `CardInspector` (`card-inspector.js` — инспектор скиллов/статусов, Книга умений и 3-строчное окно карт `CP` с бейджем `X/5 CP`, тегом тайминга и причиной недоступности на кнопках, включая `Пауза`, `Броня уже есть` и `Все кубы = 6`), `DuelLobbyUI` (`duel-lobby.js` — компактная сетка выбора 4 героев `2×2`), `InteractiveTutorial` (`tutorial.js` — ставит на паузу `TurnTimer` и AI; в онлайне автозапуск только на новом матче при `!isSpectator && seq <= 2 && !isBriefingBothReady()`, а при раннем закрытии включает оверлей-паузу `#briefing-pause-banner` со страховочным лимитом `63 с` до получения `BRIEFING_READY` соперника).
+- **Ассеты (`assets/asset-store.js`, `web/assets/manifest.json`):** разовая инъекция `sprite.svg` в DOM с cache-bust `?v=<APP_VERSION>` + `{ cache: 'no-store' }` (и офлайн-фоллбэком на кэш SW, чтобы WebView никогда не отдавал старый спрайт после релиза) + `img.decode()` preload для `arena_tavern.jpg` и 4 портретов (`portrait_berserker.jpg`, `portrait_paladin.jpg`, `portrait_pyromancer.jpg`, `portrait_shadow.jpg`). Текущий объём preload — **`136.7 КБ`** при бюджете **`≤ 500 КБ`**.
 
 ---
 
@@ -93,28 +94,30 @@ web/js/
 
 - **Telegram Bridge (`web/js/platform/telegram.js`):** асинхронная загрузка `telegram-web-app.js` с таймаутом `3500 мс` только при признаках WebView; обработка `safe-area`, `HapticFeedback`, `BackButton`, `start_param` / `?startapp=`, `deactivated`/`activated`. Нативные Main Mini App Direct Links (`TELEGRAM_APP_CONFIG.botUsername = 'squol_dicethrone_bot'`): `buildInviteUrl()` формирует `https://t.me/squol_dicethrone_bot?startapp=<token>` в Telegram и на проде, сохраняя fallback на локальный URL для `localhost`/`127.0.0.1`.
 - **Service Worker (`web/sw.js`) и атомарная загрузка ES-модулей (`web/index.html`):**
-  - **Import Map (`<script type="importmap">` в `web/index.html`):** мапит все 25 модулей `web/js/**/*.js` на `?v=<APP_VERSION>`, исключая Split-Brain загрузку нового `app.js` со старыми вложенными модулями из HTTP-кэша Telegram WebView.
-  - Раздельные версионируемые кэши `dtl-code-<APP_VERSION>` (37 precached путей) и `dtl-assets-<APP_VERSION>`.
+  - **Import Map (`<script type="importmap">` в `web/index.html`):** мапит все 26 модулей `web/js/**/*.js` на `?v=<APP_VERSION>`, исключая Split-Brain загрузку нового `app.js` со старыми вложенными модулями из HTTP-кэша Telegram WebView.
+  - Раздельные версионируемые кэши `dtl-code-<APP_VERSION>` и `dtl-assets-<APP_VERSION>` (`38` precached путей: арт/аудио кладутся сразу в `ASSETS_CACHE_NAME`, код — в `CACHE_NAME`).
   - **Без `cache.addAll()`:** `install` скачивает каждый файл через `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` и кладёт под чистым ключом, гарантируя атомарный свежий снапшот в обход HTTP-кэша WebView/CDN.
-  - Навигация (`req.mode === 'navigate'`) всегда качает свежий `./index.html?_swv=<timestamp>` с `{ cache: 'no-store' }` (обновляя ключи `./index.html` и `./`), с офлайн fallback на `CACHE_NAME`.
-  - Код: `Network-First` с `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` (таймаут `4500 мс`) + офлайн fallback `caches.match(req, { ignoreSearch: true })`. Арт/аудио: `Cache-First`. Cross-origin и WSS — строгий bypass.
+  - Навигация (`req.mode === 'navigate'`) всегда качает свежий `./index.html?_swv=<timestamp>` с `{ cache: 'no-store' }` (обновляя ключи `./index.html` и `./`), с офлайн fallback на `CACHE_NAME`; запросы с `req.cache === 'reload'` пропускаются напрямую в сеть для обновления дискового HTTP-кэша WebView.
+  - Версионированный код (`.js`/`.css` с `?v=<VERSION_NUM>` из `importmap`): `Cache-First` из `CACHE_NAME` для мгновенного повторного запуска. Манифесты и неверсионированные запросы: `Network-First` с `?_swv=<CACHE_NAME>` + `{ cache: 'no-store' }` (таймаут `4500 мс`) + офлайн fallback. Арт/аудио: `Cache-First` из `ASSETS_CACHE_NAME`. Cross-origin и WSS — строгий bypass.
   - Регистрация SW идёт с версионированным URL `./sw.js?v=<APP_VERSION>`, исключая подхват старого `sw.js` из HTTP-кэша WebView (`max-age=600` GitHub Pages).
   - `forceHardRefresh()` (`app.js`, кнопки `#btn-home-refresh`, `#btn-menu-refresh`, `#btn-update-reload`) и `_warmHttpShellCacheOnce()`: очищают `caches`, разрегистрируют старый SW, **перезаписывают HTTP-кэш WebView для чистых URL `./`, `./index.html` и `./sw.js` через `{ cache: 'reload' }`** (чтобы повторное открытие Mini App никогда не откатывалось на старую версию) и перезагружают страницу с `?_r=<timestamp>`. Дополнительно `init()` сверяет `assets/manifest.json#appVersion` с `APP_VERSION` и при расхождении запускает однократное автообновление (`sessionStorage`-guard).
-- **CI/CD (`.github/workflows/deploy-pages.yml`):** 2-job pipeline на пуш в `main` — `build` (`verify_project.py` → `configure-pages@v5` → `upload-pages-artifact@v5` из `web/`) → `deploy` (`deploy-pages@v5`).
+- **CI/CD (`.github/workflows/deploy-pages.yml`):** 2-job pipeline на пуш в `main` — `build` (`verify_project.py` → headless Node.js прогон `web/tests/engine.test.js` → `configure-pages@v5` → `upload-pages-artifact@v5` из `web/`) → `deploy` (`deploy-pages@v5`).
 
 ---
 
 ## 7. Верификация и автотесты
 
-- **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html` + `importmap` для всех `web/js/**/*.js`, `sw.js` и шапки всех 4 `.md`-документов), запрета `cache.addAll()` и требования `cache: 'no-store'` в `sw.js`, `manifest.webmanifest`, `PRECACHE_ASSETS`, бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/`, локальный HTTP 200 smoke-test всех файлов в `web/`.
-- **`web/test.html` + `web/tests/engine.test.js` (20 проверок / 10 сьютов):**
+- **`scripts/bump_version.py`:** атомарный подъём `APP_VERSION` одной командой (`python scripts/bump_version.py vX.Y.Z`) во всех файлах кода, `importmap`, `sw.js`, `assets/manifest.json` и 4 `.md`-документах.
+- **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html` + `importmap` для всех `web/js/**/*.js`, `sw.js` и шапки всех 4 `.md`-документов), запрета `cache.addAll()` и требования `cache: 'no-store'` в `sw.js`, `manifest.webmanifest`, `PRECACHE_ASSETS`, бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/` (включая `Math.random` и `sessionStorage`), локальный HTTP 200 smoke-test всех файлов в `web/`.
+- **`web/test.html` + `web/tests/engine.test.js` (21 проверка / 11 сьютов):**
   1. Комбо-матчер и умные подсказки (`missingHint`).
   2. Калькулятор защиты (3 куба Берсерка, 4 куба Паладина).
   3. `Commit-Reveal` и детерминированный `deriveMatchSeedSync`.
   4. `room-codec` (Base64URL `≤ 512`, round-trip, отсев битых токенов).
-  5. `TurnTimer` (пауза/возобновление/истечение).
+  5. `TurnTimer` (таймер и grace-буфер).
   6. Детерминированный реплей `GameEngine` и Reconnect snapshot (`computeStateHash`).
-  7. `REACTION_WINDOW`, блокировка кубов (`DICE_LOCKED_AFTER_REACTION`), `set_six` (`ALREADY_SIX`) и конечные заряды (`NO_CARD_CHARGES`).
+  7. `REACTION_WINDOW`, блокировка кубов (`DICE_LOCKED_AFTER_REACTION`), `set_six` (`ALREADY_SIX`), `aegis_ward` (`ARMOR_ALREADY_ACTIVE`), AI `reroll_one` и конечные заряды (`NO_CARD_CHARGES`).
   8. Механики Пироманта и Тени (`fire_mastery` + разрядка в `supernova`, неснимаемый `poison`, `evasive`, `selfStatuses` в защите).
   9. Симуляция матрицы `4×4` (`360` партий AI vs AI по всем `6` парам героев — контроль баланса и отсутствия зависаний).
-  10. `RoomCrypto` (AES-GCM) и полный Online `SessionManager` E2E (`P1 + P2 + Spectator + BRIEFING_READY + E2EE Chat + Reconnect`).
+  10. `RoomCrypto` (AES-GCM) и полный Online `SessionManager` E2E (`P1 + P2 + Spectator + BRIEFING_READY + E2EE Chat + защита от спуфинга + дедупликация зрителей + remote TIMEOUT_AUTO`).
+  11. `parseMqttStream` — сборка фрагментированных MQTT `PUBLISH`-пакетов.

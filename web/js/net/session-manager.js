@@ -25,6 +25,7 @@ export class SessionManager {
     this.role = null; // 'P1' | 'P2' | 'Spectator'
     this.localActor = null; // 0 | 1 | null
     this.playersMeta = [null, null]; // [{ id, name }, { id, name }]
+    this.spectatorIds = new Set();
     this.spectatorCount = 0;
 
     this.msgCounter = 0;
@@ -145,13 +146,35 @@ export class SessionManager {
   /** Send a gameplay action (validated locally first, then applied & broadcast). */
   sendAction(type, payload = {}) {
     if (!this.engine || this.localActor === null) return { ok: false, reason: 'NO_ENGINE' };
-    const nextSeq = this.engine.getState().seq + 1;
+    const nextSeq = this.engine.peekState().seq + 1;
     const action = createAction(nextSeq, this.localActor, type, payload);
     const res = this.engine.applyAction(action);
     if (!res.ok) return res;
 
     this.actionLog.push(action);
-    if (this.engine.getState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
+    if (this.engine.peekState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
+      this.briefingReady = [true, true];
+      this._notifyBriefingState();
+    }
+    this._persistMatch();
+    this._send('ACTION', { action, stateHash: res.stateHash });
+    return res;
+  }
+
+  /**
+   * Advance a stalled remote peer's turn via deterministic TIMEOUT_AUTO after grace buffer elapses.
+   * @param {0|1} expectedActor
+   */
+  sendTimeoutAuto(expectedActor) {
+    if (!this.engine || this.localActor === null) return { ok: false, reason: 'NO_ENGINE' };
+    if (expectedActor !== 0 && expectedActor !== 1) return { ok: false, reason: 'BAD_ACTOR' };
+    const nextSeq = this.engine.peekState().seq + 1;
+    const action = createAction(nextSeq, expectedActor, ACTION_TYPES.TIMEOUT_AUTO, {});
+    const res = this.engine.applyAction(action);
+    if (!res.ok) return res;
+
+    this.actionLog.push(action);
+    if (this.engine.peekState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
       this.briefingReady = [true, true];
       this._notifyBriefingState();
     }
@@ -246,6 +269,7 @@ export class SessionManager {
     this.role = null;
     this.localActor = null;
     this.playersMeta = [null, null];
+    this.spectatorIds = new Set();
     this.spectatorCount = 0;
     this.engine = null;
     this.actionLog = [];
@@ -424,19 +448,21 @@ export class SessionManager {
     } else if (kind === 'HERO_REVEAL') {
       await this._handleHeroReveal(payload);
     } else if (kind === 'ACTION') {
-      this._handleRemoteAction(payload);
+      this._handleRemoteAction(payload, senderId);
     } else if (kind === 'BRIEFING_READY') {
-      this._handleBriefingReady(payload);
+      this._handleBriefingReady(payload, senderId);
     } else if (kind === 'PREVIEW_HOLD') {
-      this.cb.onPreviewHold?.(payload.actor, payload.held);
+      if (this.playersMeta[payload.actor]?.id === senderId) {
+        this.cb.onPreviewHold?.(payload.actor, payload.held);
+      }
     } else if (kind === 'CHAT') {
       this.cb.onChatMessage?.({ sender: payload.sender || 'Соперник', text: payload.text || '' });
     } else if (kind === 'PING') {
-      this._send('PONG', { seq: this.engine ? this.engine.getState().seq : 0 });
+      this._send('PONG', { seq: this.engine ? this.engine.peekState().seq : 0 });
     } else if (kind === 'SYNC_REQ') {
       this._handleSyncReq(payload);
     } else if (kind === 'SYNC_STATE') {
-      this._handleSyncState(payload);
+      this._handleSyncState(payload, senderId);
     }
   }
 
@@ -472,7 +498,8 @@ export class SessionManager {
         this._tryRevealSeed();
         this._notifyLobby();
       } else {
-        this.spectatorCount += 1;
+        this.spectatorIds.add(incomingUser.id);
+        this.spectatorCount = this.spectatorIds.size;
         this._send('JOIN_ACCEPT', {
           targetUserId: incomingUser.id,
           assignedRole: 'Spectator',
@@ -692,10 +719,32 @@ export class SessionManager {
     this.cb.onMatchLive?.();
   }
 
-  _handleRemoteAction(payload) {
+  _isKnownPlayerSender(senderId) {
+    if (!senderId) return false;
+    return (
+      this.playersMeta[0]?.id === senderId || this.playersMeta[1]?.id === senderId
+    );
+  }
+
+  _handleRemoteAction(payload, senderId) {
     if (!this.engine || !payload.action) return;
     const act = payload.action;
-    const curSeq = this.engine.getState().seq;
+
+    // Verify sender authorization: only the acting player (or peer for TIMEOUT_AUTO / disconnect RESIGN)
+    const ownerId = this.playersMeta[act.actor]?.id;
+    const peerId = this.playersMeta[1 - act.actor]?.id;
+    if (ownerId || peerId) {
+      const canPeerTrigger =
+        act.type === ACTION_TYPES.TIMEOUT_AUTO || act.type === ACTION_TYPES.RESIGN;
+      const authorized =
+        senderId === ownerId || (canPeerTrigger && senderId === peerId);
+      if (!authorized) {
+        console.warn('[Session] Rejected spoofed ACTION from unauthorized sender');
+        return;
+      }
+    }
+
+    const curSeq = this.engine.peekState().seq;
 
     if (act.seq <= curSeq) return;
     if (act.seq > curSeq + 1) {
@@ -710,7 +759,7 @@ export class SessionManager {
     }
 
     this.actionLog.push(act);
-    if (this.engine.getState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
+    if (this.engine.peekState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
       this.briefingReady = [true, true];
       this._notifyBriefingState();
     }
@@ -722,8 +771,10 @@ export class SessionManager {
     }
   }
 
-  _handleBriefingReady(payload) {
+  _handleBriefingReady(payload, senderId) {
     if (payload.actor !== 0 && payload.actor !== 1) return;
+    const ownerId = this.playersMeta[payload.actor]?.id;
+    if (ownerId && senderId && senderId !== ownerId) return;
     const changed = !this.briefingReady[payload.actor];
     this.briefingReady[payload.actor] = true;
     if (changed && this.localActor !== null && this.briefingReady[this.localActor]) {
@@ -756,9 +807,18 @@ export class SessionManager {
     });
   }
 
-  _handleSyncState(payload) {
+  _handleSyncState(payload, senderId) {
     if (payload.matchSeed === undefined || !Array.isArray(payload.actionLog)) return;
-    if (payload.playersMeta) this.playersMeta = payload.playersMeta;
+
+    // Ignore SYNC_STATE from spectators once playersMeta is known
+    if ((this.playersMeta[0] || this.playersMeta[1]) && senderId && !this._isKnownPlayerSender(senderId)) {
+      return;
+    }
+
+    const currentSeq = this.engine ? this.engine.peekState().seq : -1;
+    const incomingSeq = payload.actionLog.length
+      ? payload.actionLog[payload.actionLog.length - 1].seq
+      : 0;
 
     let briefingChanged = false;
     if (Array.isArray(payload.briefingReady) && payload.briefingReady.length === 2) {
@@ -769,11 +829,6 @@ export class SessionManager {
         briefingChanged = true;
       }
     }
-
-    const currentSeq = this.engine ? this.engine.getState().seq : -1;
-    const incomingSeq = payload.actionLog.length
-      ? payload.actionLog[payload.actionLog.length - 1].seq
-      : 0;
 
     if (this.engine && incomingSeq < currentSeq) {
       if (briefingChanged) this._notifyBriefingState();
@@ -788,12 +843,41 @@ export class SessionManager {
       return;
     }
 
-    this.matchSeed = payload.matchSeed >>> 0;
+    // Validate the incoming actionLog on an isolated GameEngine before committing
+    const seed = payload.matchSeed >>> 0;
+    const firstPlayer = seed % 2 === 0 ? 0 : 1;
+    const verifiedEngine = new GameEngine({
+      matchSeed: seed,
+      presetId: this.room.presetId,
+      firstPlayer,
+    });
+    for (const act of payload.actionLog) {
+      const res = verifiedEngine.applyAction(act);
+      if (!res.ok) {
+        console.warn('[Session] Rejected invalid SYNC_STATE actionLog:', res.reason);
+        return;
+      }
+    }
+    if (payload.stateHash && verifiedEngine.getStateHash() !== payload.stateHash) {
+      console.warn('[Session] Rejected SYNC_STATE with mismatched stateHash');
+      return;
+    }
+
+    if (payload.playersMeta) this.playersMeta = payload.playersMeta;
+    this.matchSeed = seed;
     this.actionLog = payload.actionLog.slice();
-    this._rebuildEngineFromLog();
+    this.engine = verifiedEngine;
+    if (this.engine.peekState().seq > 2) {
+      this.briefingReady = [true, true];
+    }
+    this.cb.onEngineReady?.(this.engine, {
+      role: this.role,
+      localActor: this.localActor,
+      playersMeta: this.playersMeta,
+    });
     this._persistMatch();
 
-    if (this.engine.getState().phase !== PHASES.HERO_PICK) {
+    if (this.engine.peekState().phase !== PHASES.HERO_PICK) {
       this.cb.onMatchLive?.();
     } else {
       this._notifyLobby();

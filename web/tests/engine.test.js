@@ -20,6 +20,7 @@ import { TurnTimer } from '../js/engine/clock.js';
 import { createRoomSpec, decodeRoomToken, encodeRoomToken } from '../js/net/room-codec.js';
 import { RoomCrypto } from '../js/net/crypto-room.js';
 import { SessionManager } from '../js/net/session-manager.js';
+import { parseMqttStream } from '../js/net/transport-wss.js';
 
 const results = [];
 
@@ -226,6 +227,33 @@ export async function runAllTests() {
 
     const aegis2 = eng2.applyAction(createAction(4, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
     assert(!aegis2.ok && aegis2.reason === 'NO_CARD_CHARGES', 'Second aegis_ward rejected with NO_CARD_CHARGES');
+
+    // Also verify aegis_ward cannot be wasted when Armor is already active (even if charges remain)
+    const sArmor = eng2.exportSnapshot();
+    sArmor.state.players[0].cardCharges.aegis_ward = 1;
+    sArmor.state.players[0].cp = 4;
+    sArmor.state.players[0].statuses.armor = 1;
+    sArmor.stateHash = computeStateHash(sArmor.state);
+    eng2.importSnapshot(sArmor);
+    const aegisDup = eng2.applyAction(createAction(4, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
+    assert(!aegisDup.ok && aegisDup.reason === 'ARMOR_ALREADY_ACTIVE', 'aegis_ward rejected when armor active');
+
+    // Verify AI can evaluate & play reroll_one in reaction to disrupt an Ultimate when shift_die is exhausted
+    const engAi = new GameEngine({ matchSeed: 77777, presetId: 'classic', firstPlayer: 0 });
+    engAi.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: 'berserker' }));
+    engAi.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: 'paladin' }));
+    const sAi = engAi.exportSnapshot();
+    sAi.state.dice = [1, 2, 3, 4, 5];
+    sAi.state.rollsLeft = 0;
+    sAi.state.players[1].cp = 1;
+    sAi.state.players[1].cardCharges.shift_die = 0;
+    sAi.state.players[1].cardCharges.reroll_one = 2;
+    sAi.stateHash = computeStateHash(sAi.state);
+    engAi.importSnapshot(sAi);
+    assert(engAi.applyAction(createAction(3, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'titan_wrath' })).ok, 'Ult selected');
+    const aiReact = decideAiAction(engAi.getState(), 1);
+    assertEq(aiReact.type, ACTION_TYPES.PLAY_CARD, 'AI plays card in reaction against Ultimate');
+    assertEq(aiReact.payload.cardId, 'reroll_one', 'AI uses reroll_one when shift_die is unavailable');
 
     // Verify set_six flips 1..5 to 6 immediately and rejects a die that is already 6
     const s3 = eng2.exportSnapshot();
@@ -487,9 +515,70 @@ export async function runAllTests() {
     s1.sendChat('Удачи!');
     await waitUntil(() => p2ChatReceived && p2ChatReceived.text === 'Удачи!');
 
+    // Verify spectator count does not inflate on repeated HELLO and spoofed actions are ignored
+    s3._sendHello();
+    await new Promise((r) => setTimeout(r, 40));
+    assertEq(s1.spectatorCount, 1, 'Spectator count deduplicated by user.id');
+
+    const seqBeforeSpoof = s1.engine.peekState().seq;
+    s3._send('ACTION', {
+      action: createAction(seqBeforeSpoof + 1, 0, ACTION_TYPES.RESIGN, {}),
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assertEq(s1.engine.peekState().seq, seqBeforeSpoof, 'Spectator spoofed ACTION rejected');
+
+    // Verify waiting peer can advance stalled opponent turn via sendTimeoutAuto
+    const curActive = s1.engine.peekState().activePlayer;
+    const waiter = curActive === 0 ? s2 : s1;
+    const prevSeq = s1.engine.peekState().seq;
+    assert(waiter.sendTimeoutAuto(curActive).ok, 'Waiting peer sends deterministic TIMEOUT_AUTO');
+    await waitUntil(() => s1.engine.peekState().seq === prevSeq + 1 && s2.engine.peekState().seq === prevSeq + 1);
+    assertEq(s1.engine.getStateHash(), s2.engine.getStateHash(), 'Post-timeout hash P1==P2');
+
     s1.leaveRoom();
     s2.leaveRoom();
     s3.leaveRoom();
+  });
+
+  // 11. MQTT stream reassembly for fragmented WebSocket frames
+  await test('MQTT stream parser reassembles fragmented PUBLISH packets cleanly', () => {
+    const topic = 'dtl/v1/test';
+    const payload = JSON.stringify({ e: 1, ct: 'x'.repeat(300) });
+    const topicBytes = new TextEncoder().encode(topic);
+    const payloadBytes = new TextEncoder().encode(payload);
+    const remLen = 2 + topicBytes.length + payloadBytes.length;
+    const lenBytes = [];
+    let x = remLen;
+    do {
+      let d = x % 128;
+      x = Math.floor(x / 128);
+      if (x > 0) d |= 0x80;
+      lenBytes.push(d);
+    } while (x > 0);
+    const frame = new Uint8Array(1 + lenBytes.length + remLen);
+    frame[0] = 0x30;
+    frame.set(lenBytes, 1);
+    let p = 1 + lenBytes.length;
+    frame[p++] = (topicBytes.length >> 8) & 0xff;
+    frame[p++] = topicBytes.length & 0xff;
+    frame.set(topicBytes, p);
+    p += topicBytes.length;
+    frame.set(payloadBytes, p);
+
+    const part1 = frame.slice(0, 70);
+    const part2 = frame.slice(70);
+    const r1 = parseMqttStream(part1);
+    assertEq(r1.packets.length, 0, 'First fragment yields 0 complete packets');
+    assertEq(r1.remaining.length, 70, 'First fragment retained in remaining buffer');
+
+    const combined = new Uint8Array(r1.remaining.length + part2.length);
+    combined.set(r1.remaining, 0);
+    combined.set(part2, r1.remaining.length);
+    const r2 = parseMqttStream(combined);
+    assertEq(r2.packets.length, 1, 'Combined buffer yields 1 complete PUBLISH');
+    assertEq(r2.remaining.length, 0, 'No leftover bytes after reassembly');
+    assertEq(r2.packets[0].topic, topic, 'Reassembled topic matches');
+    assertEq(r2.packets[0].payload, payload, 'Reassembled payload matches');
   });
 
   return results;

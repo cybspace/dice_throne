@@ -21,17 +21,13 @@ export function countSymbols(hero, dice) {
 }
 
 /**
- * Test if `dice` matches a single skill's matcher.
- * @param {object} hero
+ * Test if `dice` matches a single skill's matcher using precomputed symbol counts & unique bitmask.
  * @param {object} skill
- * @param {number[]} dice
+ * @param {Record<string, number>} symCounts
+ * @param {number} uniqueMask bitmask where bit `v` is set if face value `v` is present
  */
-export function matchSkill(hero, skill, dice) {
-  if (!dice || dice.length < 5) {
-    return { matched: false, tierIndex: -1, effect: null };
-  }
+function matchSkillPrecomputed(skill, symCounts, uniqueMask) {
   const m = skill.matcher;
-  const symCounts = countSymbols(hero, dice);
 
   if (m.type === 'count_tier') {
     const c = symCounts[m.symbol] || 0;
@@ -63,12 +59,11 @@ export function matchSkill(hero, skill, dice) {
   }
 
   if (m.type === 'straight') {
-    const unique = new Set(dice);
     const len = m.length;
     for (let start = 1; start <= 7 - len; start++) {
       let ok = true;
       for (let v = start; v < start + len; v++) {
-        if (!unique.has(v)) {
+        if ((uniqueMask & (1 << v)) === 0) {
           ok = false;
           break;
         }
@@ -81,15 +76,62 @@ export function matchSkill(hero, skill, dice) {
   }
 
   if (m.type === 'exact_straight') {
-    const unique = new Set(dice);
-    const ok = m.values.every((v) => unique.has(v));
-    if (ok) {
-      return { matched: true, tierIndex: 0, effect: { ...skill.effect } };
+    for (let i = 0; i < m.values.length; i++) {
+      if ((uniqueMask & (1 << m.values[i])) === 0) {
+        return { matched: false, tierIndex: -1, effect: null };
+      }
     }
-    return { matched: false, tierIndex: -1, effect: null };
+    return { matched: true, tierIndex: 0, effect: { ...skill.effect } };
   }
 
   return { matched: false, tierIndex: -1, effect: null };
+}
+
+/**
+ * Test if `dice` matches a single skill's matcher.
+ * @param {object} hero
+ * @param {object} skill
+ * @param {number[]} dice
+ */
+export function matchSkill(hero, skill, dice) {
+  if (!dice || dice.length < 5) {
+    return { matched: false, tierIndex: -1, effect: null };
+  }
+  const symCounts = countSymbols(hero, dice);
+  let uniqueMask = 0;
+  for (let i = 0; i < dice.length; i++) uniqueMask |= 1 << dice[i];
+  return matchSkillPrecomputed(skill, symCounts, uniqueMask);
+}
+
+/**
+ * Fast allocation-light skill matcher (no Russian missing-hint strings) for AI EV simulations.
+ * @param {object} hero
+ * @param {number[]} dice
+ */
+export function evaluateMatchesFast(hero, dice) {
+  const matched = [];
+  if (!dice || dice.length < 5) return matched;
+  const symCounts = {};
+  let uniqueMask = 0;
+  for (let i = 0; i < 5; i++) {
+    const val = dice[i];
+    uniqueMask |= 1 << val;
+    const sym = hero.faces[val - 1].symbol;
+    symCounts[sym] = (symCounts[sym] || 0) + 1;
+  }
+  for (let i = 0; i < hero.skills.length; i++) {
+    const skill = hero.skills[i];
+    const res = matchSkillPrecomputed(skill, symCounts, uniqueMask);
+    if (res.matched) {
+      matched.push({
+        skill,
+        matched: true,
+        tierIndex: res.tierIndex,
+        effect: res.effect,
+      });
+    }
+  }
+  return matched;
 }
 
 /**

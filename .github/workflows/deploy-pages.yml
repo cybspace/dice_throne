@@ -26,8 +26,24 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Verify project integrity & HTTP smoke-test
         run: python tests/verify_project.py
+
+      - name: Run headless engine, balance & online E2E tests
+        run: |
+          node --input-type=module -e "
+            import { runAllTests } from './web/tests/engine.test.js';
+            const res = await runAllTests();
+            for (const r of res) console.log((r.ok ? 'PASS: ' : 'FAIL: ') + r.name + (r.error ? '\n' + r.error : ''));
+            const failed = res.filter((r) => !r.ok);
+            console.log('Summary: ' + (res.length - failed.length) + '/' + res.length + ' passed.');
+            if (failed.length > 0) process.exit(1);
+          "
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

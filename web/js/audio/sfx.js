@@ -7,6 +7,7 @@ export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this._noiseBuffer = null;
     this._bindLifecycle();
   }
 
@@ -35,14 +36,48 @@ export class SoundEngine {
   _bindLifecycle() {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.suspend();
+      else if (this.ctx && !this.muted && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
     });
     window.addEventListener('blur', () => this.suspend());
+    window.addEventListener('focus', () => {
+      if (this.ctx && !this.muted && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    });
+    // Keep a lightweight passive pointer listener so audio always resumes after blur/minimize on iOS/Android
+    window.addEventListener(
+      'pointerdown',
+      () => {
+        if (!this.muted && (!this.ctx || this.ctx.state === 'suspended')) {
+          this.unlock();
+        }
+      },
+      { passive: true }
+    );
   }
 
   _ready() {
     if (this.muted) return false;
-    if (!this.ctx) this.unlock();
+    if (!this.ctx || this.ctx.state === 'suspended') this.unlock();
     return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
+  _getNoiseBuffer() {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    if (this._noiseBuffer && this._noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this._noiseBuffer;
+    }
+    const bufSize = Math.floor(ctx.sampleRate * 0.045);
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let s = 0; s < bufSize; s++) {
+      data[s] = (Math.random() * 2 - 1) * Math.exp(-s / (bufSize * 0.25));
+    }
+    this._noiseBuffer = buf;
+    return buf;
   }
 
   /** Realistic wooden/bone dice clatter. */
@@ -51,32 +86,29 @@ export class SoundEngine {
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const n = Math.max(1, Math.min(5, count));
+    const noiseBuf = this._getNoiseBuffer();
 
     for (let i = 0; i < n; i++) {
       const t = now + i * 0.045 + Math.random() * 0.025;
-      // Short filtered noise burst (table impact)
-      const bufSize = Math.floor(ctx.sampleRate * 0.04);
-      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let s = 0; s < bufSize; s++) {
-        data[s] = (Math.random() * 2 - 1) * Math.exp(-s / (bufSize * 0.25));
+      // Short filtered noise burst (table impact) using shared noise buffer
+      if (noiseBuf) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuf;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 950 + Math.random() * 900;
+        filter.Q.value = 2.6;
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.18, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(t);
       }
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 950 + Math.random() * 900;
-      filter.Q.value = 2.6;
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.18, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
-
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(t);
 
       // Woody click transient
       const osc = ctx.createOscillator();

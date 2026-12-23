@@ -15,8 +15,59 @@ import { createRng, fnv1a32Hex } from './rng.js';
 import { evaluateDefense, evaluateSkills } from './combo-matcher.js';
 import { ACTION_TYPES, PHASES, validateAction } from './actions.js';
 
+function clonePlayer(p) {
+  return {
+    index: p.index,
+    heroId: p.heroId,
+    hp: p.hp,
+    maxHp: p.maxHp,
+    cp: p.cp,
+    maxCp: p.maxCp,
+    cardCharges: { ...p.cardCharges },
+    statuses: { ...p.statuses },
+    stats: { ...p.stats },
+  };
+}
+
+function clonePendingSkill(ps) {
+  if (!ps) return null;
+  return {
+    skillId: ps.skillId,
+    skill: ps.skill,
+    tierIndex: ps.tierIndex,
+    effect: ps.effect ? { ...ps.effect } : null,
+  };
+}
+
+function cloneState(s) {
+  return {
+    seq: s.seq,
+    matchSeed: s.matchSeed,
+    presetId: s.presetId,
+    phase: s.phase,
+    turnNumber: s.turnNumber,
+    roundNumber: s.roundNumber,
+    activePlayer: s.activePlayer,
+    rngState: s.rngState,
+    rollsLeft: s.rollsLeft,
+    dice: s.dice.slice(),
+    held: s.held.slice(),
+    defenseDice: s.defenseDice.slice(),
+    reactionUsedThisTurn: s.reactionUsedThisTurn,
+    pendingSkill: clonePendingSkill(s.pendingSkill),
+    lastCombat: s.lastCombat ? { ...s.lastCombat } : null,
+    winner: s.winner,
+    draw: s.draw,
+    endReason: s.endReason,
+    players: [clonePlayer(s.players[0]), clonePlayer(s.players[1])],
+    log: s.log.map((entry) => ({ ...entry })),
+  };
+}
+
 function clone(obj) {
-  return JSON.parse(JSON.stringify(obj));
+  return typeof structuredClone === 'function'
+    ? structuredClone(obj)
+    : JSON.parse(JSON.stringify(obj));
 }
 
 function createPlayerState(index, maxHp, startCp, maxCp) {
@@ -125,6 +176,7 @@ export class GameEngine {
   }
 
   _emit(type, payload = {}) {
+    if (this.listeners.size === 0) return;
     const evt = { type, payload, state: this.getState() };
     for (const cb of this.listeners) cb(evt);
   }
@@ -140,8 +192,14 @@ export class GameEngine {
     if (this.state.log.length > 50) this.state.log.shift();
   }
 
+  /** Fast deep clone of engine state (avoids JSON round-trip overhead). */
   getState() {
-    return clone(this.state);
+    return cloneState(this.state);
+  }
+
+  /** Zero-allocation read-only peek for hot polling loops (do not mutate!). */
+  peekState() {
+    return this.state;
   }
 
   getStateHash() {
@@ -156,7 +214,7 @@ export class GameEngine {
   }
 
   importSnapshot(snapshot) {
-    this.state = clone(snapshot.state);
+    this.state = cloneState(snapshot.state);
     this.preset = getPresetById(this.state.presetId);
     this.matchSeed = this.state.matchSeed >>> 0;
     this.rng = createRng(this.matchSeed);
@@ -501,9 +559,12 @@ export class GameEngine {
       effect: clone(match.effect),
     });
 
-    // Open REACTION_WINDOW only if defender has a playable reaction card (charges > 0 & enough CP)
+    // Open REACTION_WINDOW only if defender has a playable reaction card (charges > 0, enough CP, valid target)
     const defender = this.state.players[1 - actor];
-    if (!this.state.reactionUsedThisTurn && hasPlayableCard(defender, 'reaction', this.state.dice.length === 5)) {
+    if (
+      !this.state.reactionUsedThisTurn &&
+      hasPlayableCard(defender, 'reaction', this.state.dice.length === 5, this.state.dice)
+    ) {
       this.state.phase = PHASES.REACTION_WINDOW;
       this._emit('REACTION_OPENED', {
         defender: 1 - actor,

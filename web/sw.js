@@ -9,9 +9,11 @@
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.6.3';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.6.3';
+const CACHE_NAME = 'dtl-code-v0.6.4';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.6.4';
 const NETWORK_TIMEOUT_MS = 4500;
+
+const VERSION_NUM = CACHE_NAME.replace(/^dtl-code-v/, '');
 
 const PRECACHE_ASSETS = [
   './',
@@ -47,6 +49,7 @@ const PRECACHE_ASSETS = [
   './js/render/particles.js',
   './js/render/scene-renderer.js',
   './js/audio/sfx.js',
+  './js/ui/dom-utils.js',
   './js/ui/card-inspector.js',
   './js/ui/duel-lobby.js',
   './js/ui/tutorial.js',
@@ -80,15 +83,23 @@ function fetchFreshWithTimeout(inputUrl, timeoutMs, tag) {
   });
 }
 
+function isMediaAssetPath(pathname) {
+  return pathname.includes('/assets/art/') || pathname.includes('/assets/audio/');
+}
+
 async function precacheFreshAssets() {
-  const cache = await caches.open(CACHE_NAME);
+  const [codeCache, assetsCache] = await Promise.all([
+    caches.open(CACHE_NAME),
+    caches.open(ASSETS_CACHE_NAME),
+  ]);
   await Promise.all(
     PRECACHE_ASSETS.map(async (assetPath) => {
       const res = await fetch(buildBustedUrl(assetPath, CACHE_NAME), { cache: 'no-store' });
       if (!res || !res.ok) {
         throw new Error(`SW precache failed for ${assetPath}: ${res ? res.status : 'network'}`);
       }
-      await cache.put(assetPath, res);
+      const targetCache = isMediaAssetPath(assetPath) ? assetsCache : codeCache;
+      await targetCache.put(assetPath, res);
     })
   );
 }
@@ -116,6 +127,9 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
+  // Let explicit HTTP disk-cache warmups (`{ cache: 'reload' }`) pass straight to the network
+  if (req.cache === 'reload') return;
+
   const url = new URL(req.url);
   // Strict bypass for cross-origin (telegram.org, WSS relays, etc.)
   if (url.origin !== self.location.origin) return;
@@ -140,27 +154,42 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Media / art assets: Cache-First
-  if (url.pathname.includes('/assets/art/') || url.pathname.includes('/assets/audio/')) {
+  // Media / art assets: Cache-First from dedicated ASSETS_CACHE_NAME
+  if (isMediaAssetPath(url.pathname)) {
     event.respondWith(
       caches.open(ASSETS_CACHE_NAME).then((cache) =>
         cache.match(req, { ignoreSearch: true }).then((cached) => {
           if (cached) return cached;
-          return caches.match(req, { ignoreSearch: true }).then(
-            (fromCode) =>
-              fromCode ||
-              fetch(req).then((res) => {
-                if (res && res.ok) cache.put(cleanCacheKey(req.url), res.clone());
-                return res;
-              })
-          );
+          return fetch(req).then((res) => {
+            if (res && res.ok) cache.put(cleanCacheKey(req.url), res.clone());
+            return res;
+          });
         })
       )
     );
     return;
   }
 
-  // App code & core assets: Network-First bypassing WebView HTTP cache, stored under clean key
+  // Immutable versioned JS/CSS (?v=<VERSION_NUM> from importmap): Cache-First from CACHE_NAME
+  const isVersionedCode =
+    url.searchParams.get('v') === VERSION_NUM &&
+    (url.pathname.endsWith('.js') || url.pathname.endsWith('.css'));
+  if (isVersionedCode) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          return fetchFreshWithTimeout(req.url, NETWORK_TIMEOUT_MS, CACHE_NAME).then((res) => {
+            if (res && res.ok) cache.put(cleanCacheKey(req.url), res.clone());
+            return res;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  // Manifests & unversioned requests: Network-First bypassing WebView HTTP cache
   event.respondWith(
     fetchFreshWithTimeout(req.url, NETWORK_TIMEOUT_MS, CACHE_NAME)
       .then((res) => {

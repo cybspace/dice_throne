@@ -22,10 +22,11 @@ import { SoundEngine } from './audio/sfx.js';
 import { CardInspector } from './ui/card-inspector.js';
 import { DuelLobbyUI, renderHeroCardMarkup } from './ui/duel-lobby.js';
 import { InteractiveTutorial } from './ui/tutorial.js';
+import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.6.3';
+const APP_VERSION = 'v0.6.4';
 
 class DiceThroneApp {
   constructor() {
@@ -56,7 +57,6 @@ class DiceThroneApp {
     this.hotseatPickStep = 0;
     this.hotseatPicks = [null, null];
 
-    this.chatMessages = [];
     this.unreadChat = 0;
     this.aiTimer = null;
     this.clockInterval = null;
@@ -64,7 +64,6 @@ class DiceThroneApp {
     this.toastTimer = null;
     this.spellBannerTimer = null;
     this.lastCombatAt = 0;
-    this._lastDefenseSummary = '';
     this.cardShowcase = null;
     this.defenseShowcase = null;
     this._pendingDefenseShowcase = null;
@@ -206,15 +205,12 @@ class DiceThroneApp {
     // Overwrite WebView HTTP disk cache for clean './' URL once per release so reopening never rolls back
     this._warmHttpShellCacheOnce(cameFromRefresh);
 
-    const unlockOnce = () => {
-      this.sfx.unlock();
-      window.removeEventListener('pointerdown', unlockOnce);
-    };
-    window.addEventListener('pointerdown', unlockOnce, { passive: true });
-
     const tgInfo = await this.tg.init({
       onDeactivated: () => this.sfx.suspend(),
-      onActivated: () => this.session?.handleResume(),
+      onActivated: () => {
+        this.sfx.unlock();
+        this.session?.handleResume();
+      },
     });
 
     if (tgInfo.user) {
@@ -226,6 +222,21 @@ class DiceThroneApp {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.mode === 'online') {
         this.session?.handleResume();
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (this.renderer.isEmoteBarOpen()) {
+        this.renderer.closeEmoteBar();
+        this.renderArena();
+      } else if (this.inspector.isOpen()) {
+        this.inspector.close();
+      } else if (this.els.modalMenu.classList.contains('open')) {
+        this.els.modalMenu.classList.remove('open');
+      } else if (this.renderer.activeCardId) {
+        this.renderer.cancelCardTargeting();
+        this.renderArena();
       }
     });
 
@@ -302,8 +313,6 @@ class DiceThroneApp {
           }
         },
         onChatMessage: (msg) => {
-          const curSeq = this.engine ? this.engine.getState().seq : 0;
-          this.chatMessages.push({ ...msg, afterSeq: curSeq, order: Date.now() });
           if (!this.renderer.isEmoteBarOpen()) {
             this.unreadChat += 1;
           }
@@ -514,7 +523,6 @@ class DiceThroneApp {
     }
     this.engine = null;
     this.mode = null;
-    this.chatMessages = [];
     this.unreadChat = 0;
     this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
     this.els.modalEnd.classList.remove('open');
@@ -578,7 +586,6 @@ class DiceThroneApp {
 
   _startLocalMatch(p0Hero, p1Hero, names) {
     this.playerNames = names;
-    this.chatMessages = [];
     this.unreadChat = 0;
     const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
     const engine = new GameEngine({
@@ -735,7 +742,6 @@ class DiceThroneApp {
 
   async startOnlineHost() {
     this.mode = 'online';
-    this.chatMessages = [];
     this.unreadChat = 0;
     const spec = createRoomSpec(this.selectedPresetId);
     this.showScreen('lobby');
@@ -744,7 +750,6 @@ class DiceThroneApp {
 
   async joinOnlineRoom(spec) {
     this.mode = 'online';
-    this.chatMessages = [];
     this.unreadChat = 0;
     this.showScreen('lobby');
     await this.session.joinRoom(spec);
@@ -807,13 +812,6 @@ class DiceThroneApp {
   }
 
   sendLocalChat(text) {
-    const curSeq = this.engine ? this.engine.getState().seq : 0;
-    this.chatMessages.push({
-      sender: this.meta.displayName || 'Вы',
-      text,
-      afterSeq: curSeq,
-      order: Date.now(),
-    });
     this.renderer.showSpeechBubble('left', text);
     if (this.mode === 'online') {
       this.session?.sendChat(text);
@@ -1193,18 +1191,6 @@ class DiceThroneApp {
     }
   }
 
-  handleSecondaryAction() {
-    if (!this.engine || this.isSpectator) return;
-    const state = this.engine.getState();
-    if (state.phase === PHASES.OFFENSE_ROLL && state.dice.length === 5) {
-      this.dispatchPlayerAction(ACTION_TYPES.FINISH_ROLLING, {});
-    } else if (state.phase === PHASES.REACTION_WINDOW) {
-      this.openCardsDrawer();
-    } else if (state.phase === PHASES.SKILL_SELECT) {
-      this.openSkillBook();
-    }
-  }
-
   _scheduleAiIfNeeded() {
     clearTimeout(this.aiTimer);
     if (this._isBriefingPaused()) return;
@@ -1253,7 +1239,7 @@ class DiceThroneApp {
 
     this.clockInterval = setInterval(() => {
       if (!this.engine) return;
-      const cur = this.engine.getState();
+      const cur = this.engine.peekState();
       if (cur.phase === PHASES.MATCH_END) {
         this._stopClock();
         return;
@@ -1278,6 +1264,14 @@ class DiceThroneApp {
           this.inspector.close();
           this.dispatchPlayerAction(ACTION_TYPES.TIMEOUT_AUTO, {});
           return;
+        }
+        // In Online 1v1, if remote peer froze past grace buffer, advance deterministically
+        if (this.mode === 'online' && !this.isSpectator && this.session) {
+          const expected = getExpectedActor(cur);
+          if (expected !== null) {
+            this.session.sendTimeoutAuto(expected);
+            return;
+          }
         }
       }
 
@@ -1331,11 +1325,13 @@ class DiceThroneApp {
         : 'Судьба отвернулась — возьмите реванш!';
     }
 
+    const safeName0 = escapeHtml(this.playerNames[0]);
+    const safeName1 = escapeHtml(this.playerNames[1]);
     this.els.endStats.innerHTML = `
-      <div class="stat-box"><span>${this.playerNames[0]} (${h0.name})</span><strong>Урон: ${p0.stats.damageDealt} · Блок: ${p0.stats.damageBlocked}</strong></div>
-      <div class="stat-box"><span>${this.playerNames[1]} (${h1.name})</span><strong>Урон: ${p1.stats.damageDealt} · Блок: ${p1.stats.damageBlocked}</strong></div>
-      <div class="stat-box"><span>Карты / Ульты (${h0.name})</span><strong>Карт: ${p0.stats.cardsPlayed} · Ульт: ${p0.stats.ultimates}</strong></div>
-      <div class="stat-box"><span>Карты / Ульты (${h1.name})</span><strong>Карт: ${p1.stats.cardsPlayed} · Ульт: ${p1.stats.ultimates}</strong></div>
+      <div class="stat-box"><span>${safeName0} (${escapeHtml(h0.name)})</span><strong>Урон: ${p0.stats.damageDealt} · Блок: ${p0.stats.damageBlocked}</strong></div>
+      <div class="stat-box"><span>${safeName1} (${escapeHtml(h1.name)})</span><strong>Урон: ${p1.stats.damageDealt} · Блок: ${p1.stats.damageBlocked}</strong></div>
+      <div class="stat-box"><span>Карты / Ульты (${escapeHtml(h0.name)})</span><strong>Карт: ${p0.stats.cardsPlayed} · Ульт: ${p0.stats.ultimates}</strong></div>
+      <div class="stat-box"><span>Карты / Ульты (${escapeHtml(h1.name)})</span><strong>Карт: ${p1.stats.cardsPlayed} · Ульт: ${p1.stats.ultimates}</strong></div>
     `;
 
     setTimeout(() => {
@@ -1359,7 +1355,6 @@ class DiceThroneApp {
       timerSample: this.turnTimer.sample(Date.now(), false),
       isTelegram: this.tg.isTelegram,
       mode: this.mode,
-      chatMessages: this.chatMessages,
       unreadChat: this.unreadChat,
       reconnectInfo: this.reconnectInfo,
       briefingPause: this.waitingForPeerBriefing
@@ -1377,7 +1372,7 @@ class DiceThroneApp {
   showSpellBanner({ title, sub, crestIcon, theme, ultimate }) {
     const el = this.els.spellBanner;
     if (!el) return;
-    el.dataset.theme = theme || 'warrior';
+    el.dataset.theme = theme || 'berserker';
     el.classList.toggle('ultimate', Boolean(ultimate));
     this.els.spellBannerTitle.innerHTML = `${svgIcon(crestIcon)}<span>${title}</span>`;
     this.els.spellBannerSub.textContent = sub || '';

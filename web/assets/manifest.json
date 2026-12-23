@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "appVersion": "v0.6.3",
+  "appVersion": "v0.6.4",
   "budgetKb": 500,
   "preload": [
     {

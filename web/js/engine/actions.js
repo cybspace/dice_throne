@@ -144,6 +144,10 @@ export function validateAction(state, action) {
       return { ok: false, reason: 'INVALID_PHASE_FOR_CARD' };
     }
 
+    if (card.id === 'aegis_ward' && (player.statuses?.armor || 0) > 0) {
+      return { ok: false, reason: 'ARMOR_ALREADY_ACTIVE' };
+    }
+
     if (card.needsDie) {
       if (state.dice.length !== 5) return { ok: false, reason: 'NO_DICE_ROLLED' };
       const idx = payload.dieIndex;
