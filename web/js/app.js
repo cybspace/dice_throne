@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.4';
+const APP_VERSION = 'v0.7.5';
 
 class DiceThroneApp {
   constructor() {
@@ -40,8 +40,8 @@ class DiceThroneApp {
     this.sfx.setMuted(this.meta.muted, { fromGesture: false });
 
     this.fx = new ParticleFX(document.getElementById('fx-canvas'));
-    this.inspector = new CardInspector();
-    this.tutorial = new InteractiveTutorial();
+    this.inspector = new CardInspector({ onClick: () => this.sfx.playClick() });
+    this.tutorial = new InteractiveTutorial({ onClick: () => this.sfx.playClick() });
     this.turnTimer = new TurnTimer();
     this.briefingActive = false;
     this.waitingForPeerBriefing = false;
@@ -133,6 +133,7 @@ class DiceThroneApp {
         this.renderArena();
       },
       onApplySkill: (skillId) => {
+        this.sfx.playClick();
         this.renderer.cancelCardTargeting();
         this.dispatchPlayerAction(ACTION_TYPES.SELECT_SKILL, { skillId });
       },
@@ -144,8 +145,14 @@ class DiceThroneApp {
         this.showToast(msg);
       },
       onPrimaryAction: (ctx) => this.handlePrimaryAction(ctx),
-      onInspectSkill: (hero, skill) => this.inspector.openSkill(hero, skill),
-      onInspectStatus: (statusId) => this.inspector.openStatus(statusId),
+      onInspectSkill: (hero, skill) => {
+        this.sfx.playClick();
+        this.inspector.openSkill(hero, skill);
+      },
+      onInspectStatus: (statusId) => {
+        this.sfx.playClick();
+        this.inspector.openStatus(statusId);
+      },
       onOpenBook: () => {
         this.sfx.playClick();
         this.renderer.closeEmoteBar();
@@ -165,7 +172,10 @@ class DiceThroneApp {
         this.sfx.playClick();
         this.toggleEmoteBar();
       },
-      onSendChat: (text) => this.sendLocalChat(text),
+      onSendChat: (text) => {
+        this.sfx.playClick();
+        this.sendLocalChat(text);
+      },
       onClearUnreadChat: () => {
         this.unreadChat = 0;
       },
@@ -178,15 +188,27 @@ class DiceThroneApp {
     });
 
     this.lobbyUI = new DuelLobbyUI({
-      onShare: () => this.handleShareRoom(),
-      onCopyToken: () => this.handleCopyToken(),
-      onLeave: () => this.goHome(),
+      onShare: () => {
+        this.sfx.playClick();
+        this.handleShareRoom();
+      },
+      onCopyToken: () => {
+        this.sfx.playClick();
+        this.handleCopyToken();
+      },
+      onLeave: () => {
+        this.sfx.playClick();
+        this.goHome();
+      },
       onPickHero: (heroId) => {
-        this.sfx.playHold(true);
+        this.sfx.playClick();
         this.tg.haptic('light');
         this.session?.pickHero(heroId);
       },
-      onCreateOwnTable: () => this.startOnlineHost(),
+      onCreateOwnTable: () => {
+        this.sfx.playClick();
+        this.startOnlineHost();
+      },
     });
 
     this.transport = new WssMultiRelayTransport();
@@ -379,6 +401,7 @@ class DiceThroneApp {
     });
 
     this.els.btnJoinToken.addEventListener('click', () => {
+      this.sfx.playClick();
       const raw = (this.els.inputJoinToken.value || '').trim();
       const extracted = raw.includes('startapp=')
         ? new URLSearchParams(raw.split('?')[1] || '').get('startapp') || raw
@@ -403,8 +426,14 @@ class DiceThroneApp {
       this.joinOnlineRoom(spec);
     });
 
-    this.els.btnPickBack.addEventListener('click', () => this.goHome());
-    this.els.btnClaimWin.addEventListener('click', () => this.session?.claimDisconnectWin());
+    this.els.btnPickBack.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.goHome();
+    });
+    this.els.btnClaimWin.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.session?.claimDisconnectWin();
+    });
 
     this.els.btnMenuSound.addEventListener('click', () => {
       this.meta.muted = !this.meta.muted;
@@ -413,21 +442,31 @@ class DiceThroneApp {
       this.saveStore.saveMeta(this.meta);
       this._updateSoundMenuBtn();
     });
-    this.els.btnMenuClose.addEventListener('click', () => this.els.modalMenu.classList.remove('open'));
+    this.els.btnMenuClose.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.els.modalMenu.classList.remove('open');
+    });
     this.els.btnMenuHome.addEventListener('click', () => {
+      this.sfx.playClick();
       this.els.modalMenu.classList.remove('open');
       this.goHome();
     });
     this.els.btnMenuTutorial.addEventListener('click', () => {
+      this.sfx.playClick();
       this.els.modalMenu.classList.remove('open');
       this.openTutorialManual();
     });
-    this.els.btnHomeRefresh?.addEventListener('click', () => this.forceHardRefresh());
+    this.els.btnHomeRefresh?.addEventListener('click', () => {
+      this.sfx.playClick();
+      this.forceHardRefresh();
+    });
     this.els.btnMenuRefresh?.addEventListener('click', () => {
+      this.sfx.playClick();
       this.els.modalMenu.classList.remove('open');
       this.forceHardRefresh();
     });
     this.els.btnMenuResign.addEventListener('click', () => {
+      this.sfx.playClick();
       this.els.modalMenu.classList.remove('open');
       if (!this.isSpectator && this.engine) {
         this.dispatchPlayerAction(ACTION_TYPES.RESIGN, {});
@@ -435,10 +474,12 @@ class DiceThroneApp {
     });
 
     this.els.btnEndHome.addEventListener('click', () => {
+      this.sfx.playClick();
       this.els.modalEnd.classList.remove('open');
       this.goHome();
     });
     this.els.btnEndRematch.addEventListener('click', () => {
+      this.sfx.playClick();
       this.els.modalEnd.classList.remove('open');
       if (this.mode === 'ai') this.startOfflinePick('ai');
       else if (this.mode === 'hotseat') this.startOfflinePick('hotseat');
@@ -653,7 +694,7 @@ class DiceThroneApp {
     this.els.pickHeroCards.querySelectorAll('.hero-card').forEach((btn) => {
       btn.addEventListener('click', () => {
         const heroId = btn.dataset.heroId;
-        this.sfx.playHold(true);
+        this.sfx.playClick();
         this.tg.haptic('light');
         if (this.mode === 'ai') {
           const others = HERO_LIST.filter((h) => h.id !== heroId);
@@ -1272,10 +1313,12 @@ class DiceThroneApp {
     const state = this.engine.getState();
 
     if (state.phase === PHASES.MATCH_END) {
+      this.sfx.playClick();
       this.els.modalEnd.classList.add('open');
       return;
     }
     if (state.phase === PHASES.REACTION_WINDOW) {
+      this.sfx.playClick();
       this.dispatchPlayerAction(ACTION_TYPES.PASS_REACTION, {});
       return;
     }

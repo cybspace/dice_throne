@@ -25,7 +25,8 @@ function formatTimer(sec) {
 }
 
 export class InteractiveTutorial {
-  constructor() {
+  constructor({ onClick } = {}) {
+    this.onClick = onClick || null;
     this.backdrop = document.getElementById('modal-tutorial');
     this.cardEl = document.getElementById('tutorial-card');
 
@@ -439,16 +440,24 @@ export class InteractiveTutorial {
   }
 
   _bindEvents() {
-    this.cardEl.querySelector('[data-tut-skip]')?.addEventListener('click', () => this.close(true));
-    this.cardEl.querySelector('[data-tut-finish]')?.addEventListener('click', () => this.close(true));
+    this.cardEl.querySelector('[data-tut-skip]')?.addEventListener('click', () => {
+      this.onClick?.();
+      this.close(true);
+    });
+    this.cardEl.querySelector('[data-tut-finish]')?.addEventListener('click', () => {
+      this.onClick?.();
+      this.close(true);
+    });
     this.cardEl.querySelector('[data-tut-prev]')?.addEventListener('click', () => {
       if (this.step > 0) {
+        this.onClick?.();
         this.step -= 1;
         this._render();
       }
     });
     this.cardEl.querySelector('[data-tut-next]')?.addEventListener('click', () => {
       if (this.step < 3) {
+        this.onClick?.();
         this.step += 1;
         this._render();
       }
@@ -458,6 +467,7 @@ export class InteractiveTutorial {
       btn.addEventListener('click', () => {
         const nextHero = getHeroById(btn.dataset.tutHero);
         if (!nextHero || nextHero.id === this.hero?.id) return;
+        this.onClick?.();
         this.hero = nextHero;
         this.expandedSkillId = nextHero.skills[0]?.id || null;
         this._render();
@@ -466,6 +476,7 @@ export class InteractiveTutorial {
 
     this.cardEl.querySelectorAll('[data-tut-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.onClick?.();
         this.step = Number(btn.dataset.tutTab);
         this._render();
       });
@@ -473,6 +484,7 @@ export class InteractiveTutorial {
 
     this.cardEl.querySelectorAll('[data-tut-die]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.onClick?.();
         const idx = Number(btn.dataset.tutDie);
         this.demoHeld[idx] = !this.demoHeld[idx];
         this._render();
@@ -480,11 +492,13 @@ export class InteractiveTutorial {
     });
 
     this.cardEl.querySelector('[data-tut-demo-roll]')?.addEventListener('click', () => {
+      this.onClick?.();
       this._rollDemoDice();
     });
 
     this.cardEl.querySelectorAll('[data-tut-skill]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.onClick?.();
         const id = btn.dataset.tutSkill;
         this.expandedSkillId = this.expandedSkillId === id ? null : id;
         this._render();
@@ -493,6 +507,7 @@ export class InteractiveTutorial {
 
     this.cardEl.querySelectorAll('[data-tut-card]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.onClick?.();
         this.selectedCardId = btn.dataset.tutCard;
         this._render();
       });
@@ -500,6 +515,7 @@ export class InteractiveTutorial {
 
     this.cardEl.querySelectorAll('[data-tut-status]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this.onClick?.();
         this.selectedStatusId = btn.dataset.tutStatus;
         this._render();
       });

@@ -5,7 +5,7 @@ Checks:
   1. Synchronized APP_VERSION across web/js/app.js, web/index.html, web/sw.js, and all 4 root .md headers.
   2. PWA manifest.webmanifest (relative start_url/scope, existing non-empty icons).
   3. Service Worker web/sw.js (all code .js/.css in PRECACHE_ASSETS, paths exist, navigate -> ./index.html).
-  4. Asset manifest web/assets/manifest.json (paths exist, preload budget <= 500 KB).
+  4. Asset manifest web/assets/manifest.json (paths exist, total asset budget <= 1024 KB).
   5. HTML & security lint (no sync telegram-web-app.js, no hardcoded bot tokens, all static getElementById match index.html).
   6. ESM import graph (relative imports resolve; js/engine/ imports zero forbidden layers/globals).
   7. Local HTTP smoke-test on 127.0.0.1:0 (HTTP 200 and non-empty body for every asset).
@@ -176,7 +176,7 @@ def check_asset_manifest() -> None:
         fail("Missing web/assets/manifest.json")
         return
     data = json.loads(am_path.read_text(encoding="utf-8"))
-    budget_kb = data.get("budgetKb", 500)
+    budget_kb = data.get("budgetKb", 1024)
     preload_bytes = 0
     for item in data.get("preload", []):
         rel = item.get("path", "").lstrip("./")

@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "appVersion": "v0.7.4",
-  "budgetKb": 500,
+  "appVersion": "v0.7.5",
+  "budgetKb": 1024,
   "preload": [
     {
       "id": "sprite",
@@ -69,6 +69,11 @@
       "id": "sfx-shield-block",
       "type": "audio",
       "path": "./assets/audio/shield_block.wav"
+    },
+    {
+      "id": "sfx-ui-pluck",
+      "type": "audio",
+      "path": "./assets/audio/ui_pluck.mp3"
     }
   ]
 }

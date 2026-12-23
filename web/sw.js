@@ -9,8 +9,8 @@
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.7.4';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.4';
+const CACHE_NAME = 'dtl-code-v0.7.5';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.5';
 const NETWORK_TIMEOUT_MS = 4500;
 
 const VERSION_NUM = CACHE_NAME.replace(/^dtl-code-v/, '');
@@ -33,6 +33,7 @@ const PRECACHE_ASSETS = [
   './assets/audio/dice_roll_2.wav',
   './assets/audio/hit_heavy.wav',
   './assets/audio/shield_block.wav',
+  './assets/audio/ui_pluck.mp3',
   './icons/icon.svg',
   './css/tokens.css',
   './css/styles.css',

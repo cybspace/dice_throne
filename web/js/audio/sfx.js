@@ -1,6 +1,6 @@
 /**
  * Hybrid Web Audio SFX engine for Dice Throne Lite.
- * - Lazily decodes compact 16-bit mono WAV samples (dice clatter, heavy impact, steel block)
+ * - Lazily decodes compact audio samples (WAV dice/combat + compressed MP3 muted UI pluck)
  *   for rich tactile acoustics while seamlessly falling back to procedural Web Audio synthesis.
  * - NEVER creates or resumes AudioContext before a real user gesture (avoids Chromium/WebView2
  *   and iOS WKWebView permanently-pending resume() deadlock).
@@ -13,6 +13,7 @@ const SAMPLE_URLS = {
   dice2: './assets/audio/dice_roll_2.wav',
   hitHeavy: './assets/audio/hit_heavy.wav',
   block: './assets/audio/shield_block.wav',
+  click: './assets/audio/ui_pluck.mp3',
 };
 
 export class SoundEngine {
@@ -281,21 +282,33 @@ export class SoundEngine {
     return buf;
   }
 
-  /** Subtle parchment/wooden UI click for menu buttons & sound toggle feedback. */
+  /** Soft muted short pluck for menus, skills, tabs, and UI controls (MP3 sample + procedural fallback). */
   playClick() {
     this._withContext((ctx, out) => {
+      const usedSample = this._playSample(ctx, out, 'click', {
+        gain: 0.72,
+        rateMin: 0.96,
+        rateMax: 1.04,
+      });
+      if (usedSample) return;
+
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(680, now);
-      osc.frequency.exponentialRampToValueAtTime(290, now + 0.032);
+      osc.frequency.setValueAtTime(452, now);
+      osc.frequency.exponentialRampToValueAtTime(438, now + 0.014);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1400, now);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.22, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
-      osc.connect(g);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.24, now + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      osc.connect(filter);
+      filter.connect(g);
       g.connect(out);
       osc.start(now);
-      osc.stop(now + 0.042);
+      osc.stop(now + 0.095);
     });
   }
 

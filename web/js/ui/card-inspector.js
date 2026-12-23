@@ -16,15 +16,22 @@ import { svgIcon } from '../assets/asset-store.js';
 import { escapeHtml } from './dom-utils.js';
 
 export class CardInspector {
-  constructor() {
+  constructor({ onClick } = {}) {
+    this.onClick = onClick || null;
     this.backdrop = document.getElementById('modal-inspector');
     this.titleEl = document.getElementById('inspector-title');
     this.bodyEl = document.getElementById('inspector-body');
     this.closeBtn = document.getElementById('btn-inspector-close');
 
-    this.closeBtn?.addEventListener('click', () => this.close());
+    this.closeBtn?.addEventListener('click', () => {
+      this.onClick?.();
+      this.close();
+    });
     this.backdrop?.addEventListener('click', (e) => {
-      if (e.target === this.backdrop) this.close();
+      if (e.target === this.backdrop) {
+        this.onClick?.();
+        this.close();
+      }
     });
   }
 
@@ -114,6 +121,7 @@ export class CardInspector {
 
       this.bodyEl.querySelectorAll('[data-book-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          this.onClick?.();
           tabIdx = Number(btn.dataset.bookTab);
           renderBook();
         });
@@ -122,6 +130,7 @@ export class CardInspector {
       this.bodyEl.querySelectorAll('[data-book-apply]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          this.onClick?.();
           this.close();
           onApplySkill(btn.dataset.bookApply);
         });
@@ -205,6 +214,7 @@ export class CardInspector {
     this.bodyEl.querySelectorAll('[data-play-card]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cardId = btn.dataset.playCard;
+        this.onClick?.();
         this.close();
         onSelectCard(cardId);
       });
