@@ -36,6 +36,17 @@ function clonePendingSkill(ps) {
     skill: ps.skill,
     tierIndex: ps.tierIndex,
     effect: ps.effect ? { ...ps.effect } : null,
+    evasionResult: ps.evasionResult
+      ? {
+          ...ps.evasionResult,
+          statusesBefore: ps.evasionResult.statusesBefore
+            ? { ...ps.evasionResult.statusesBefore }
+            : null,
+          statusesAfter: ps.evasionResult.statusesAfter
+            ? { ...ps.evasionResult.statusesAfter }
+            : null,
+        }
+      : null,
   };
 }
 
@@ -112,6 +123,7 @@ export function computeStateHash(state) {
       ? {
           skillId: state.pendingSkill.skillId,
           tierIndex: state.pendingSkill.tierIndex,
+          evadeRoll: state.pendingSkill.evasionResult?.roll ?? null,
         }
       : null,
     winner: state.winner,
@@ -618,11 +630,75 @@ export class GameEngine {
 
   _proceedAfterReaction() {
     const pending = this.state.pendingSkill;
+    const eff = pending.effect || {};
+    const atkIdx = this.state.activePlayer;
+    const defIdx = 1 - atkIdx;
+    const attacker = this.state.players[atkIdx];
+    const defender = this.state.players[defIdx];
+
+    // Evasive triggers BEFORE Defense Roll on incoming non-ultimate attacks:
+    // roll 5-6 avoids all damage completely (skipping defense); roll 1-4 proceeds to Defense Roll
+    if (
+      pending.skill.kind === 'attack' &&
+      (eff.damage || 0) > 0 &&
+      !pending.skill.ultimate &&
+      defender.statuses.evasive > 0 &&
+      !pending.evasionResult
+    ) {
+      const statusesBefore = { ...defender.statuses };
+      const evadeRoll = this.rng.nextInt(1, 6);
+      const evaded = evadeRoll >= 5;
+      defender.statuses.evasive -= 1;
+      if (defender.statuses.evasive <= 0) delete defender.statuses.evasive;
+
+      let incomingDamage = eff.damage || 0;
+      if (attacker.statuses.enraged > 0) incomingDamage += attacker.statuses.enraged * 2;
+      if (attacker.statuses.fire_mastery > 0) {
+        incomingDamage += eff.consumeFireMastery
+          ? attacker.statuses.fire_mastery * 2
+          : attacker.statuses.fire_mastery;
+      }
+
+      pending.evasionResult = {
+        roll: evadeRoll,
+        evaded,
+        incomingDamage,
+        statusesBefore,
+        statusesAfter: { ...defender.statuses },
+      };
+
+      const defHero = getHeroById(defender.heroId);
+      this._pushLog(
+        evaded
+          ? `${defHero.name} бросает Уклонение (куб ${evadeRoll}) — полностью уклоняется от «${pending.skill.name}»!`
+          : `${defHero.name} бросает Уклонение (куб ${evadeRoll}) — промах (нужно 5–6).`,
+        'defense'
+      );
+
+      this._emit('EVASION_ROLLED', {
+        defender: defIdx,
+        attacker: atkIdx,
+        skillId: pending.skillId,
+        skillName: pending.skill.name,
+        unblockable: Boolean(pending.skill.unblockable),
+        roll: evadeRoll,
+        evaded,
+        incomingDamage,
+        statusesBefore,
+        statusesAfter: { ...defender.statuses },
+      });
+
+      if (evaded) {
+        this._resolveCombat(null);
+        return;
+      }
+    }
+
     if (pending.skill.kind === 'attack' && !pending.skill.unblockable) {
       this.state.phase = PHASES.DEFENSE_ROLL;
       this._emit('DEFENSE_OPENED', {
-        defender: 1 - this.state.activePlayer,
-        attacker: this.state.activePlayer,
+        defender: defIdx,
+        attacker: atkIdx,
       });
       return;
     }
@@ -723,25 +799,22 @@ export class GameEngine {
         }
         summary.rawDamage = dmg;
 
-        if (defenseOutcome && !pending.skill.unblockable) {
+        const evRes = pending.evasionResult || null;
+        if (evRes) {
+          summary.evadeRoll = evRes.roll;
+          if (evRes.evaded) {
+            summary.evaded = true;
+            summary.evadeDamageAvoided = dmg;
+            defender.stats.damageBlocked += dmg;
+            dmg = 0;
+          }
+        }
+
+        if (dmg > 0 && defenseOutcome && !pending.skill.unblockable) {
           const blocked = Math.min(dmg, defenseOutcome.block);
           dmg -= blocked;
           summary.blocked = blocked;
           defender.stats.damageBlocked += blocked;
-        }
-
-        // Evasive triggers on incoming non-ultimate attacks (5-6 avoids all damage, consumes 1 stack)
-        if (dmg > 0 && defender.statuses.evasive > 0 && !pending.skill.ultimate) {
-          const evadeRoll = this.rng.nextInt(1, 6);
-          summary.evadeRoll = evadeRoll;
-          summary.evadeDamageAvoided = dmg;
-          defender.statuses.evasive -= 1;
-          if (defender.statuses.evasive <= 0) delete defender.statuses.evasive;
-          if (evadeRoll >= 5) {
-            summary.evaded = true;
-            defender.stats.damageBlocked += dmg;
-            dmg = 0;
-          }
         }
 
         // Armor halves damage UNLESS the skill explicitly ignores armor (Ultimate!)

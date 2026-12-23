@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.7';
+const APP_VERSION = 'v0.7.8';
 
 class DiceThroneApp {
   constructor() {
@@ -1242,8 +1242,9 @@ class DiceThroneApp {
     clearTimeout(this.evasionRevealTimer);
     this.cardShowcase = null;
     this.defenseShowcase = null;
+    const durationMs = evData.goesToDefense ? 2150 : 2500;
     this.evasionShowcase = { ...evData, revealed: false };
-    this.showcaseUntil = Date.now() + 2500;
+    this.showcaseUntil = Date.now() + durationMs;
     this.renderer.markDiceRolled([0]);
     this.sfx.playDiceRoll(1);
     this.tg.haptic('medium');
@@ -1255,7 +1256,7 @@ class DiceThroneApp {
 
     this.showcaseTimer = setTimeout(() => {
       this._finishEvasionShowcase();
-    }, 2500);
+    }, durationMs);
   }
 
   _revealEvasionOutcome() {
@@ -1277,6 +1278,13 @@ class DiceThroneApp {
 
     if (this.engine && this.evasionShowcase.combatPayload) {
       this._playCombatImpact(this.evasionShowcase.combatPayload, this.engine.getState());
+    } else if (this.engine && this.evasionShowcase.goesToDefense) {
+      // Evasion missed -> proceeding to Defense Roll
+      const state = this.engine.getState();
+      const persp = this._currentPerspective(state);
+      const defX = this.evasionShowcase.defender === persp ? 0.25 : 0.75;
+      this.fx.floatText(defX, 0.18, `УКЛ. × (${this.evasionShowcase.roll})`, '#c4b5fd', false);
+      this.sfx.playClick();
     }
 
     if (this._pendingMatchEndState && !this.dotPlaybackActive) {
@@ -1331,18 +1339,18 @@ class DiceThroneApp {
     const parts = [];
     if (combat.rawDamage > 0) {
       let math = `Атака ${combat.rawDamage}`;
-      if (combat.unblockable) {
-        math += ' (неблок.)';
-      } else if (combat.blocked > 0) {
-        math += ` − ${combat.blocked} блок`;
-      } else {
-        math += ' − 0 блок';
-      }
       if (combat.evaded) {
         math += ` → УКЛОНЕНИЕ (куб ${combat.evadeRoll})`;
       } else {
         if (combat.evadeRoll != null) {
-          math += ` · Укл. × (куб ${combat.evadeRoll})`;
+          math += ` (Укл. × ${combat.evadeRoll})`;
+        }
+        if (combat.unblockable) {
+          math += ' (неблок.)';
+        } else if (combat.blocked > 0) {
+          math += ` − ${combat.blocked} блок`;
+        } else {
+          math += ' − 0 блок';
         }
         if (combat.armorMitigated > 0) {
           math += ` − ${combat.armorMitigated} Броня`;
@@ -1461,9 +1469,43 @@ class DiceThroneApp {
     } else if (type === 'REACTION_OPENED') {
       this.tg.haptic('warning');
       this._restartPhaseTimer();
+    } else if (type === 'EVASION_ROLLED') {
+      // Visible 3D Evasion die roll happens BEFORE Defense Roll!
+      const defHero = getHeroById(state.players[payload.defender].heroId);
+      const goesToDefense = !payload.evaded && !payload.unblockable;
+      this.visualStateOverride = {
+        actor: payload.defender,
+        hp: state.players[payload.defender].hp,
+        statuses: payload.statusesBefore ? { ...payload.statusesBefore } : null,
+      };
+      this._stopClock();
+      clearTimeout(this.aiTimer);
+
+      const evData = {
+        hero: defHero,
+        defender: payload.defender,
+        roll: payload.roll,
+        evaded: Boolean(payload.evaded),
+        goesToDefense,
+        damageAvoided: payload.incomingDamage,
+        finalDamage: payload.incomingDamage,
+        skillName: payload.skillName,
+        combatPayload: null,
+      };
+
+      if (this.cardShowcase) {
+        this._pendingEvasionShowcase = evData;
+      } else {
+        this._activateEvasionShowcase(evData);
+      }
     } else if (type === 'DEFENSE_OPENED') {
-      this._restartPhaseTimer();
+      if (this._isEvasionBlockingTurn()) {
+        this._restartTimerAfterShowcases = true;
+      } else {
+        this._restartPhaseTimer();
+      }
     } else if (type === 'DEFENSE_ROLLED') {
+      if (this._isEvasionBlockingTurn()) this._clearShowcases();
       this.sfx.playDiceRoll(payload.dice.length);
       if (payload.outcome.block > 0) {
         this.sfx.playBlock();
@@ -1481,39 +1523,14 @@ class DiceThroneApp {
       this.lastCombatAt = Date.now();
       const breakdown = this._formatCombatBreakdown(payload);
 
-      if (payload.evadeRoll != null) {
-        // Defer combat impact & HP drop until the visible 3D Evasion die lands!
-        const defHero = getHeroById(state.players[payload.defender].heroId);
-        this.visualStateOverride = {
-          actor: payload.defender,
-          hp: payload.defenderHpBefore,
-          statuses: payload.defenderStatusesBefore ? { ...payload.defenderStatusesBefore } : null,
-        };
-        this._stopClock();
-        clearTimeout(this.aiTimer);
-
-        const evData = {
-          hero: defHero,
-          roll: payload.evadeRoll,
-          evaded: Boolean(payload.evaded),
-          damageAvoided: payload.evadeDamageAvoided || payload.rawDamage,
-          finalDamage: payload.finalDamage,
-          skillName: payload.skillName,
-          combatPayload: payload,
-        };
-
-        if (this._pendingDefenseShowcase) {
-          this._pendingDefenseShowcase.summaryText = `Защита: блок ${payload.blocked} · осталось ${evData.damageAvoided} ур. → бросок Уклонения!`;
-          this._pendingEvasionShowcase = evData;
-          if (!this.cardShowcase) {
-            const defData = this._pendingDefenseShowcase;
-            this._pendingDefenseShowcase = null;
-            this._activateDefenseShowcase(defData, 1850);
-          }
-        } else if (this.cardShowcase) {
-          this._pendingEvasionShowcase = evData;
-        } else {
-          this._activateEvasionShowcase(evData);
+      // Attach combat outcome to the active/pending Evasion showcase (when evasion dodged or attack was unblockable)
+      const activeEv = this.evasionShowcase || this._pendingEvasionShowcase;
+      if (activeEv && !activeEv.goesToDefense) {
+        activeEv.combatPayload = payload;
+        activeEv.finalDamage = payload.finalDamage;
+        activeEv.damageAvoided = payload.evadeDamageAvoided || payload.rawDamage;
+        if (this.visualStateOverride && this.visualStateOverride.actor === payload.defender) {
+          this.visualStateOverride.hp = payload.defenderHpBefore;
         }
       } else {
         if (this._pendingDefenseShowcase) {
@@ -1567,7 +1584,7 @@ class DiceThroneApp {
       this.fx.floatText(defX, 0.16, 'УКЛОНЕНИЕ!', '#c084fc', false);
       this.sfx.playFate();
     } else {
-      if (payload.evadeRoll != null) {
+      if (payload.evadeRoll != null && payload.unblockable) {
         this.fx.floatText(defX, 0.22, `УКЛ. × (${payload.evadeRoll})`, '#c4b5fd', false);
       }
       if (payload.finalDamage > 0) {

@@ -313,7 +313,47 @@ export async function runAllTests() {
     assertEq(afterUlt.players[1].statuses.poison, 2, 'Poison persists without decaying');
     assertEq(afterUlt.players[1].hp, 8, 'Supernova + Burn + Poison damage calculated cleanly');
 
-    // Verify Shadow Evasive dodges non-ultimate attack on roll 5-6
+    // Verify Shadow Evasive triggers BEFORE Defense Roll on blockable attacks:
+    // 5-6 avoids all damage and skips DEFENSE_ROLL; 1-4 consumes stack and opens DEFENSE_ROLL
+    let dodgedBlockable = false;
+    let missedToDefense = false;
+    for (let seed = 1; seed <= 40 && (!dodgedBlockable || !missedToDefense); seed++) {
+      const e3 = new GameEngine({ matchSeed: seed, presetId: 'classic', firstPlayer: 0 });
+      e3.applyAction(createAction(1, 0, ACTION_TYPES.SELECT_HERO, { heroId: 'berserker' }));
+      e3.applyAction(createAction(2, 1, ACTION_TYPES.SELECT_HERO, { heroId: 'shadow' }));
+      const sp = e3.exportSnapshot();
+      sp.state.players[1].statuses.evasive = 1;
+      sp.state.players[1].cp = 0;
+      sp.state.dice = [1, 2, 3, 4, 5]; // 3 swords -> sword_strike (5 blockable dmg)
+      sp.state.rollsLeft = 1;
+      sp.stateHash = computeStateHash(sp.state);
+      e3.importSnapshot(sp);
+
+      const events = [];
+      e3.subscribe((ev) => events.push(ev));
+      const hit = e3.applyAction(createAction(3, 0, ACTION_TYPES.SELECT_SKILL, { skillId: 'sword_strike' }));
+      assert(hit.ok, 'sword_strike ok');
+      const evEvt = events.find((ev) => ev.type === 'EVASION_ROLLED');
+      assert(Boolean(evEvt), 'EVASION_ROLLED emitted before defense');
+      const st3 = e3.getState();
+
+      if (evEvt.payload.evaded) {
+        dodgedBlockable = true;
+        assert(st3.phase !== PHASES.DEFENSE_ROLL, 'Successful Evasion skips DEFENSE_ROLL');
+        assertEq(st3.lastCombat.evaded, true, 'lastCombat marks evaded');
+        assertEq(st3.lastCombat.finalDamage, 0, 'Evaded blockable attack deals 0 damage');
+        assertEq(st3.players[1].hp, 30, 'Shadow takes 0 HP loss when evading');
+        assertEq(st3.players[1].statuses.evasive || 0, 0, 'Evasive stack consumed');
+      } else {
+        missedToDefense = true;
+        assertEq(st3.phase, PHASES.DEFENSE_ROLL, 'Failed Evasion proceeds to DEFENSE_ROLL');
+        assertEq(st3.players[1].statuses.evasive || 0, 0, 'Evasive stack consumed before defense');
+        assertEq(st3.pendingSkill.evasionResult.roll, evEvt.payload.roll, 'Evade roll stored on pendingSkill');
+      }
+    }
+    assert(dodgedBlockable && missedToDefense, 'Evasive pre-defense tested for both dodge (5-6) and miss->defense (1-4)');
+
+    // Also verify Evasive dodges unblockable non-ultimate attacks (Shieldbreaker)
     let dodgedOnce = false;
     for (let seed = 1; seed <= 30 && !dodgedOnce; seed++) {
       const e2 = new GameEngine({ matchSeed: seed, presetId: 'classic', firstPlayer: 0 });

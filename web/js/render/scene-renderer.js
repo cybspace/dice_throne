@@ -875,6 +875,9 @@ export class SceneRenderer {
         } else if (evasionShowcase.evaded) {
           subEl.className = 'stage-sub-info visible evade-win';
           subEl.textContent = `Выпало ${evasionShowcase.roll} (нужно 5–6) — весь урон (${evasionShowcase.damageAvoided}) избежен!`;
+        } else if (evasionShowcase.goesToDefense) {
+          subEl.className = 'stage-sub-info visible evade-miss';
+          subEl.textContent = `Выпало ${evasionShowcase.roll} (нужно 5–6) — промах, переходим к броску защиты!`;
         } else {
           subEl.className = 'stage-sub-info visible evade-miss';
           subEl.textContent = `Выпало ${evasionShowcase.roll} (нужно 5–6) — промах, проходит ${evasionShowcase.finalDamage} ур.`;
