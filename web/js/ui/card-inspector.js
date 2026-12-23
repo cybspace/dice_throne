@@ -131,7 +131,7 @@ export class CardInspector {
     this.backdrop.classList.add('open');
   }
 
-  openCardsDrawer({ state, selfIdx, canAct, onSelectCard }) {
+  openCardsDrawer({ state, selfIdx, canAct, isPaused = false, onSelectCard }) {
     const player = state.players[selfIdx];
     const isOffensePhase =
       (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
@@ -150,8 +150,12 @@ export class CardInspector {
         (isOffense && (card.timing === 'offense' || card.timing === 'both')) ||
         (isReaction && (card.timing === 'reaction' || card.timing === 'both'));
       const diceOk = !card.needsDie || state.dice.length === 5;
+      const allSixes =
+        card.id === 'set_six' &&
+        state.dice.length === 5 &&
+        state.dice.every((v) => v === 6);
       const enoughCp = player.cp >= card.cost;
-      const playable = !spent && canAct && timingOk && diceOk && enoughCp;
+      const playable = !spent && canAct && timingOk && diceOk && !allSixes && enoughCp;
 
       const timingLabel =
         card.timing === 'offense'
@@ -162,11 +166,13 @@ export class CardInspector {
 
       let btnLabel = 'Играть';
       if (spent) btnLabel = 'Нет зарядов';
+      else if (isPaused) btnLabel = 'Пауза';
       else if (!canAct) btnLabel = 'Чужой ход';
       else if (lockedAfterReaction) btnLabel = 'Заблокировано';
       else if (!timingOk) btnLabel = isReaction ? 'Не в реакцию' : 'Не сейчас';
       else if (!enoughCp) btnLabel = `Нужно ${card.cost} CP`;
       else if (!diceOk) btnLabel = 'Сначала бросок';
+      else if (allSixes) btnLabel = 'Все кубы = 6';
 
       return `
         <div class="tactic-card-item ${playable ? 'playable' : ''} ${spent ? 'spent' : ''}">

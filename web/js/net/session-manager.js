@@ -47,6 +47,9 @@ export class SessionManager {
     this.pendingRemoteHeroReveal = null;
     this.heroRevealSent = false;
 
+    // Pre-match 60s briefing readiness sync (P1 & P2)
+    this.briefingReady = [false, false];
+
     // Heartbeat & reconnect tracking
     this.lastPeerSeen = 0;
     this.heartbeatTimer = null;
@@ -148,9 +151,52 @@ export class SessionManager {
     if (!res.ok) return res;
 
     this.actionLog.push(action);
+    if (this.engine.getState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
+      this.briefingReady = [true, true];
+      this._notifyBriefingState();
+    }
     this._persistMatch();
     this._send('ACTION', { action, stateHash: res.stateHash });
     return res;
+  }
+
+  /** Mark local player as done with pre-match briefing and notify peer. */
+  markBriefingReady() {
+    if (!this.room || this.localActor === null) return;
+    this.briefingReady[this.localActor] = true;
+    this._send('BRIEFING_READY', { actor: this.localActor });
+    this._notifyBriefingState();
+  }
+
+  /** Safety valve: force briefing completion locally (e.g., after 60s+grace cap). */
+  forceBriefingComplete() {
+    if (this.briefingReady[0] && this.briefingReady[1]) return;
+    this.briefingReady = [true, true];
+    this._notifyBriefingState();
+  }
+
+  /** Whether both players finished briefing (or match already progressed past seq 2). */
+  isBriefingBothReady() {
+    if (this.engine && this.engine.getState().seq > 2) return true;
+    return Boolean(this.briefingReady[0] && this.briefingReady[1]);
+  }
+
+  getBriefingState() {
+    const bothReady = this.isBriefingBothReady();
+    const localReady =
+      this.localActor === null ? true : Boolean(this.briefingReady[this.localActor]);
+    const peerReady =
+      this.localActor === null ? bothReady : Boolean(this.briefingReady[1 - this.localActor]);
+    return {
+      bothReady,
+      localReady,
+      peerReady,
+      ready: this.briefingReady.slice(),
+    };
+  }
+
+  _notifyBriefingState() {
+    this.cb.onBriefingState?.(this.getBriefingState());
   }
 
   /** Broadcast ephemeral dice hold preview without incrementing seq. */
@@ -215,6 +261,7 @@ export class SessionManager {
     this.remoteHeroReveal = null;
     this.pendingRemoteHeroReveal = null;
     this.heroRevealSent = false;
+    this.briefingReady = [false, false];
     this.lastPeerSeen = 0;
     this.disconnectStartedAt = 0;
   }
@@ -262,6 +309,18 @@ export class SessionManager {
             salt: this.localHeroCommit.salt,
           });
         }
+        return;
+      }
+
+      if (
+        this.localActor !== null &&
+        this.engine &&
+        this.engine.getState().phase !== PHASES.HERO_PICK &&
+        this.engine.getState().seq <= 2 &&
+        this.briefingReady[this.localActor] &&
+        !this.isBriefingBothReady()
+      ) {
+        this._send('BRIEFING_READY', { actor: this.localActor });
       }
     }, 1500);
 
@@ -366,6 +425,8 @@ export class SessionManager {
       await this._handleHeroReveal(payload);
     } else if (kind === 'ACTION') {
       this._handleRemoteAction(payload);
+    } else if (kind === 'BRIEFING_READY') {
+      this._handleBriefingReady(payload);
     } else if (kind === 'PREVIEW_HOLD') {
       this.cb.onPreviewHold?.(payload.actor, payload.held);
     } else if (kind === 'CHAT') {
@@ -549,6 +610,9 @@ export class SessionManager {
     for (const act of this.actionLog) {
       this.engine.applyAction(act);
     }
+    if (this.engine.getState().seq > 2) {
+      this.briefingReady = [true, true];
+    }
     this.cb.onEngineReady?.(this.engine, {
       role: this.role,
       localActor: this.localActor,
@@ -646,11 +710,27 @@ export class SessionManager {
     }
 
     this.actionLog.push(act);
+    if (this.engine.getState().seq > 2 && !(this.briefingReady[0] && this.briefingReady[1])) {
+      this.briefingReady = [true, true];
+      this._notifyBriefingState();
+    }
     this._persistMatch();
 
     if (payload.stateHash && payload.stateHash !== res.stateHash) {
       console.warn('[Session] stateHash mismatch -> requesting SYNC_STATE');
       this._send('SYNC_REQ', { lastSeq: 0 });
+    }
+  }
+
+  _handleBriefingReady(payload) {
+    if (payload.actor !== 0 && payload.actor !== 1) return;
+    const changed = !this.briefingReady[payload.actor];
+    this.briefingReady[payload.actor] = true;
+    if (changed && this.localActor !== null && this.briefingReady[this.localActor]) {
+      this._send('BRIEFING_READY', { actor: this.localActor });
+    }
+    if (changed) {
+      this._notifyBriefingState();
     }
   }
 
@@ -672,6 +752,7 @@ export class SessionManager {
       playersMeta: this.playersMeta,
       actionLog: this.actionLog,
       stateHash: this.engine.getStateHash(),
+      briefingReady: this.briefingReady.slice(),
     });
   }
 
@@ -679,12 +760,23 @@ export class SessionManager {
     if (payload.matchSeed === undefined || !Array.isArray(payload.actionLog)) return;
     if (payload.playersMeta) this.playersMeta = payload.playersMeta;
 
+    let briefingChanged = false;
+    if (Array.isArray(payload.briefingReady) && payload.briefingReady.length === 2) {
+      const next0 = this.briefingReady[0] || Boolean(payload.briefingReady[0]);
+      const next1 = this.briefingReady[1] || Boolean(payload.briefingReady[1]);
+      if (next0 !== this.briefingReady[0] || next1 !== this.briefingReady[1]) {
+        this.briefingReady = [next0, next1];
+        briefingChanged = true;
+      }
+    }
+
     const currentSeq = this.engine ? this.engine.getState().seq : -1;
     const incomingSeq = payload.actionLog.length
       ? payload.actionLog[payload.actionLog.length - 1].seq
       : 0;
 
     if (this.engine && incomingSeq < currentSeq) {
+      if (briefingChanged) this._notifyBriefingState();
       return; // Never roll back a newer local state with a stale SYNC_STATE
     }
     if (
@@ -692,6 +784,7 @@ export class SessionManager {
       incomingSeq === currentSeq &&
       payload.stateHash === this.engine.getStateHash()
     ) {
+      if (briefingChanged) this._notifyBriefingState();
       return;
     }
 
@@ -704,6 +797,9 @@ export class SessionManager {
       this.cb.onMatchLive?.();
     } else {
       this._notifyLobby();
+    }
+    if (briefingChanged || this.isBriefingBothReady()) {
+      this._notifyBriefingState();
     }
   }
 

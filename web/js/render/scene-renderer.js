@@ -69,6 +69,10 @@ export class SceneRenderer {
       spectatorPill: document.getElementById('spectator-pill'),
       reconnectBanner: document.getElementById('reconnect-banner'),
       reconnectText: document.getElementById('reconnect-text'),
+      briefingPauseBanner: document.getElementById('briefing-pause-banner'),
+      briefingPauseTitle: document.getElementById('briefing-pause-title'),
+      briefingPauseTimer: document.getElementById('briefing-pause-timer'),
+      briefingPauseSub: document.getElementById('briefing-pause-sub'),
     };
 
     this._bindStaticEvents();
@@ -196,6 +200,15 @@ export class SceneRenderer {
     }
   }
 
+  /** Lightweight tick update for the pre-match briefing pause timer (M:SS). */
+  updateBriefingPauseTimer(remainingSec) {
+    if (!this.els.briefingPauseTimer) return;
+    const s = Math.max(0, remainingSec | 0);
+    const m = Math.floor(s / 60);
+    const r = String(s % 60).padStart(2, '0');
+    this.els.briefingPauseTimer.textContent = `${m}:${r}`;
+  }
+
   render(ctx) {
     const {
       state,
@@ -206,6 +219,7 @@ export class SceneRenderer {
       timerSample,
       unreadChat,
       reconnectInfo,
+      briefingPause,
       cardShowcase,
       defenseShowcase,
     } = ctx;
@@ -259,6 +273,7 @@ export class SceneRenderer {
       activeHero,
       defenderHero,
       timerSample,
+      briefingPause,
       cardShowcase,
       defenseShowcase,
     });
@@ -278,7 +293,7 @@ export class SceneRenderer {
     this._renderSkillRows(activeHero, evals, { canApplySkill });
 
     // 4. Primary Action Row (Roll CTA + Tactical CP Cards button)
-    this._renderCta(state, { canAct, isSpectator, evals });
+    this._renderCta(state, { canAct, isSpectator, briefingPause, evals });
 
     const hasFiveDice = state.dice.length === 5;
     const isSelfOffense =
@@ -437,6 +452,16 @@ export class SceneRenderer {
             this.cb.onPlayCard(cid, idx, undefined);
             return;
           }
+          if (card && card.id === 'set_six') {
+            if (val === 6) {
+              this.cb.onInvalidCardTarget?.('Этот куб уже на грани 6 — выберите другой');
+              return;
+            }
+            const cid = this.activeCardId;
+            this.cancelCardTargeting();
+            this.cb.onPlayCard(cid, idx, undefined);
+            return;
+          }
           if (card && card.id === 'shift_die' && (val === 1 || val === 6)) {
             const cid = this.activeCardId;
             const delta = val === 1 ? 1 : -1;
@@ -470,11 +495,40 @@ export class SceneRenderer {
 
   _renderDiceStage(
     state,
-    { selfIdx, names, canAct, isSpectator, activeHero, defenderHero, timerSample, cardShowcase, defenseShowcase }
+    {
+      selfIdx,
+      names,
+      canAct,
+      isSpectator,
+      activeHero,
+      defenderHero,
+      timerSample,
+      briefingPause,
+      cardShowcase,
+      defenseShowcase,
+    }
   ) {
     const rollNum = 3 - state.rollsLeft;
     const isMyTurn = state.activePlayer === selfIdx && !isSpectator;
     const ownerPrefix = isMyTurn ? 'ВАШ ХОД' : `ХОД: ${names[state.activePlayer].toUpperCase()}`;
+
+    const isBriefingPaused = Boolean(briefingPause && briefingPause.active);
+    if (this.els.briefingPauseBanner) {
+      this.els.briefingPauseBanner.classList.toggle('visible', isBriefingPaused);
+      if (isBriefingPaused) {
+        if (this.els.briefingPauseTitle) {
+          this.els.briefingPauseTitle.textContent = briefingPause.isSpectator
+            ? 'ПАУЗА · ПОДГОТОВКА ИГРОКОВ'
+            : 'ПАУЗА · ОЖИДАНИЕ СОПЕРНИКА';
+        }
+        if (this.els.briefingPauseSub) {
+          this.els.briefingPauseSub.textContent = briefingPause.isSpectator
+            ? 'Дуэлянты изучают правила — первый ход начнётся после готовности обоих.'
+            : 'Соперник изучает правила — таймер хода на паузе. Пока можно посмотреть скиллы и Книгу.';
+        }
+        this.updateBriefingPauseTimer(briefingPause.remainingSec);
+      }
+    }
 
     const showCard = Boolean(cardShowcase);
     const showDefenseResult = !showCard && Boolean(defenseShowcase);
@@ -482,10 +536,17 @@ export class SceneRenderer {
 
     const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
     const isQuietCard = Boolean(
-      activeCard && (activeCard.id === 'reroll_one' || activeCard.id === 'shift_die')
+      activeCard &&
+        (activeCard.id === 'reroll_one' ||
+          activeCard.id === 'shift_die' ||
+          activeCard.id === 'set_six')
     );
 
-    if (showCard) {
+    if (isBriefingPaused) {
+      this.els.stageTitle.textContent = briefingPause.isSpectator
+        ? 'ПАУЗА • ПОДГОТОВКА ИГРОКОВ'
+        : 'ПАУЗА • ОЖИДАНИЕ СОПЕРНИКА';
+    } else if (showCard) {
       this.els.stageTitle.textContent = `КАРТА CP • ${cardShowcase.cardName.toUpperCase()}`;
     } else if (showDefenseResult) {
       this.els.stageTitle.textContent = `ЗАЩИТА: ${defenseShowcase.hero.name.toUpperCase()} • РЕЗУЛЬТАТ`;
@@ -734,10 +795,19 @@ export class SceneRenderer {
     });
   }
 
-  _renderCta(state, { canAct, isSpectator, evals }) {
+  _renderCta(state, { canAct, isSpectator, briefingPause, evals }) {
     const btnMain = this.els.btnPrimaryCta;
     const boneL = svgIcon('ui-dice-bone');
     const boneR = svgIcon('ui-dice-bone');
+
+    if (briefingPause && briefingPause.active) {
+      btnMain.className = 'btn btn-bronze';
+      btnMain.disabled = true;
+      btnMain.textContent = isSpectator
+        ? 'ИГРОКИ ЧИТАЮТ ПРАВИЛА...'
+        : 'СОПЕРНИК ЧИТАЕТ ПРАВИЛА...';
+      return;
+    }
 
     if (isSpectator) {
       btnMain.className = 'btn btn-bronze';

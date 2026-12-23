@@ -9,8 +9,8 @@
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.5.14';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.5.14';
+const CACHE_NAME = 'dtl-code-v0.5.15';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.5.15';
 const NETWORK_TIMEOUT_MS = 4500;
 
 const PRECACHE_ASSETS = [

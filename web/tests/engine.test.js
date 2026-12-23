@@ -226,6 +226,26 @@ export async function runAllTests() {
 
     const aegis2 = eng2.applyAction(createAction(4, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'aegis_ward' }));
     assert(!aegis2.ok && aegis2.reason === 'NO_CARD_CHARGES', 'Second aegis_ward rejected with NO_CARD_CHARGES');
+
+    // Verify set_six flips 1..5 to 6 immediately and rejects a die that is already 6
+    const s3 = eng2.exportSnapshot();
+    s3.state.dice = [1, 2, 3, 4, 6];
+    s3.state.rollsLeft = 2;
+    s3.state.players[0].cp = 4;
+    s3.stateHash = computeStateHash(s3.state);
+    eng2.importSnapshot(s3);
+
+    const badSix = eng2.applyAction(
+      createAction(4, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'set_six', dieIndex: 4 })
+    );
+    assert(!badSix.ok && badSix.reason === 'ALREADY_SIX', 'set_six rejects die already on 6');
+
+    const okSix = eng2.applyAction(
+      createAction(4, 0, ACTION_TYPES.PLAY_CARD, { cardId: 'set_six', dieIndex: 0 })
+    );
+    assert(okSix.ok, 'set_six flips non-6 die to 6');
+    assertEq(eng2.getState().dice[0], 6, 'Die #1 turned into 6');
+    assertEq(eng2.getState().players[0].cardCharges.set_six, 0, 'set_six charge spent 1 -> 0');
   });
 
   // 8. 100-Match AI vs AI Balance & Stability (Berserker vs Paladin)
@@ -352,9 +372,19 @@ export async function runAllTests() {
     await waitUntil(() => p1Live && p2Live);
     assertEq(s1.engine.getStateHash(), s2.engine.getStateHash(), 'Post-pick hash match');
 
+    // Pre-match briefing readiness sync: P1 skips early -> stays paused until P2 finishes
+    assert(!s1.isBriefingBothReady() && !s2.isBriefingBothReady(), 'Briefing initially not ready');
+    s1.markBriefingReady();
+    await waitUntil(() => s2.getBriefingState().peerReady === true);
+    assert(!s1.isBriefingBothReady(), 'P1 waits for P2 briefing');
+    assert(!s2.isBriefingBothReady(), 'P2 still reading briefing');
+    s2.markBriefingReady();
+    await waitUntil(() => s1.isBriefingBothReady() && s2.isBriefingBothReady());
+
     await s3.joinRoom(spec);
     await waitUntil(() => s3.role === 'Spectator' && specLive);
     assertEq(s3.engine.getStateHash(), s1.engine.getStateHash(), 'Spectator synced');
+    assert(s3.isBriefingBothReady(), 'Spectator receives synced briefingReady state');
 
     const active = s1.engine.getState().activePlayer;
     const roller = active === 0 ? s1 : s2;

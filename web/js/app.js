@@ -25,7 +25,7 @@ import { InteractiveTutorial } from './ui/tutorial.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.5.14';
+const APP_VERSION = 'v0.5.15';
 
 class DiceThroneApp {
   constructor() {
@@ -41,6 +41,10 @@ class DiceThroneApp {
     this.tutorial = new InteractiveTutorial();
     this.turnTimer = new TurnTimer();
     this.briefingActive = false;
+    this.waitingForPeerBriefing = false;
+    this.briefingStartedAt = 0;
+    this.briefingWaitInterval = null;
+    this.briefingWaitRemainingSec = 0;
 
     this.mode = null; // 'ai' | 'hotseat' | 'online'
     this.selectedPresetId = this.meta.presetId || 'classic';
@@ -129,6 +133,10 @@ class DiceThroneApp {
       },
       onPlayCard: (cardId, dieIndex, delta) => {
         this.dispatchPlayerAction(ACTION_TYPES.PLAY_CARD, { cardId, dieIndex, delta });
+      },
+      onInvalidCardTarget: (msg) => {
+        this.tg.haptic('light');
+        this.showToast(msg);
       },
       onPrimaryAction: (ctx) => this.handlePrimaryAction(ctx),
       onInspectSkill: (hero, skill) => this.inspector.openSkill(hero, skill),
@@ -240,10 +248,31 @@ class DiceThroneApp {
           this.showScreen('arena');
           this.renderArena();
           const st = this.engine?.getState();
-          if (!this.isSpectator && st && st.seq <= 2) {
-            this._startMatchBriefing();
+          const bothReady = this.session?.isBriefingBothReady?.() ?? true;
+          if (st && st.seq <= 2 && !bothReady) {
+            if (!this.isSpectator) {
+              if (!this.briefingActive && !this.waitingForPeerBriefing) {
+                this._startMatchBriefing();
+              }
+            } else if (!this.waitingForPeerBriefing) {
+              this.briefingStartedAt = Date.now();
+              this._startPeerBriefingWait();
+              this.renderArena();
+            }
           } else {
+            this._clearPeerBriefingWait();
             this._restartPhaseTimer();
+          }
+        },
+        onBriefingState: (info) => {
+          if (info.bothReady) {
+            const wasWaiting = this.waitingForPeerBriefing;
+            this._clearPeerBriefingWait();
+            if (wasWaiting && !this.briefingActive) {
+              this._restartPhaseTimer();
+              this.showToast('Оба игрока готовы — дуэль началась!');
+              this.renderArena();
+            }
           }
         },
         onPreviewHold: (actor, held) => {
@@ -413,8 +442,10 @@ class DiceThroneApp {
     clearTimeout(this.aiTimer);
     this._stopClock();
     this._clearShowcases();
+    this._clearPeerBriefingWait();
     this.renderer.closeEmoteBar();
     this.briefingActive = false;
+    this.briefingStartedAt = 0;
     this.tutorial.close(false);
     this.session?.leaveRoom();
     if (this.unsubEngine) {
@@ -535,17 +566,29 @@ class DiceThroneApp {
     }
 
     this.briefingActive = true;
+    this.briefingStartedAt = Date.now();
+    this._clearPeerBriefingWait();
     this._stopClock();
     clearTimeout(this.aiTimer);
 
     const runNext = () => {
       if (!this.engine || !this.screens.arena.classList.contains('active')) {
         this.briefingActive = false;
+        this._clearPeerBriefingWait();
         return;
       }
       const next = queue.shift();
       if (!next) {
         this.briefingActive = false;
+        if (this.mode === 'online' && this.session && !this.isSpectator) {
+          this.session.markBriefingReady();
+          if (!this.session.isBriefingBothReady()) {
+            this._startPeerBriefingWait();
+            this.renderArena();
+            return;
+          }
+        }
+        this._clearPeerBriefingWait();
         this._restartPhaseTimer();
         this.renderArena();
         this._scheduleAiIfNeeded();
@@ -562,6 +605,55 @@ class DiceThroneApp {
     };
 
     runNext();
+  }
+
+  _isBriefingPaused() {
+    return this.briefingActive || this.waitingForPeerBriefing;
+  }
+
+  _startPeerBriefingWait() {
+    clearInterval(this.briefingWaitInterval);
+    this.waitingForPeerBriefing = true;
+    if (!this.briefingStartedAt) this.briefingStartedAt = Date.now();
+    this._stopClock();
+
+    const updateWait = () => {
+      if (!this.waitingForPeerBriefing || !this.engine) {
+        this._clearPeerBriefingWait();
+        return;
+      }
+      const st = this.engine.getState();
+      if (st.seq > 2 || this.session?.isBriefingBothReady?.()) {
+        this._clearPeerBriefingWait();
+        this._restartPhaseTimer();
+        this.renderArena();
+        return;
+      }
+      const elapsedSec = Math.floor((Date.now() - this.briefingStartedAt) / 1000);
+      const displayRem = Math.max(0, 60 - elapsedSec);
+      this.briefingWaitRemainingSec = displayRem;
+
+      // Safety valve (60s briefing + 3s network grace) so a player never stalls if peer vanishes
+      if (elapsedSec >= 63) {
+        this._clearPeerBriefingWait();
+        this.session?.forceBriefingComplete?.();
+        this._restartPhaseTimer();
+        this.showToast('Время подготовки истекло — дуэль началась!');
+        this.renderArena();
+        return;
+      }
+      this.renderer.updateBriefingPauseTimer?.(displayRem);
+    };
+
+    updateWait();
+    this.briefingWaitInterval = setInterval(updateWait, 250);
+  }
+
+  _clearPeerBriefingWait() {
+    clearInterval(this.briefingWaitInterval);
+    this.briefingWaitInterval = null;
+    this.waitingForPeerBriefing = false;
+    this.briefingWaitRemainingSec = 0;
   }
 
   openTutorialManual() {
@@ -639,6 +731,7 @@ class DiceThroneApp {
       state,
       selfIdx: persp,
       canAct: this._canLocalAct(state),
+      isPaused: this._isBriefingPaused(),
       onSelectCard: (cardId) => {
         const card = getCardById(cardId);
         if (!card) return;
@@ -789,7 +882,7 @@ class DiceThroneApp {
   }
 
   _canLocalAct(state) {
-    if (this.isSpectator) return false;
+    if (this.isSpectator || this._isBriefingPaused()) return false;
     const expected = getExpectedActor(state);
     if (expected === null) return false;
     return (
@@ -934,6 +1027,7 @@ class DiceThroneApp {
         this.fx.floatText(atkX, 0.14, `+${payload.attackerHeal} HP`, '#6ee7b7', false);
       }
     } else if (type === 'MATCH_ENDED') {
+      this._clearPeerBriefingWait();
       this._stopClock();
       this._handleMatchEnd(state);
     }
@@ -944,6 +1038,7 @@ class DiceThroneApp {
 
   dispatchPlayerAction(type, payload = {}) {
     if (!this.engine || this.isSpectator) return;
+    if (this._isBriefingPaused() && type !== ACTION_TYPES.RESIGN) return;
     const state = this.engine.getState();
 
     if (this.mode === 'online') {
@@ -1032,7 +1127,7 @@ class DiceThroneApp {
 
   _scheduleAiIfNeeded() {
     clearTimeout(this.aiTimer);
-    if (this.briefingActive) return;
+    if (this._isBriefingPaused()) return;
     if (this.mode !== 'ai' || !this.engine) return;
     const st = this.engine.getState();
     if (st.phase === PHASES.MATCH_END) return;
@@ -1057,7 +1152,7 @@ class DiceThroneApp {
 
   _restartPhaseTimer() {
     this._stopClock();
-    if (this.briefingActive) return;
+    if (this._isBriefingPaused()) return;
     if (!this.engine) return;
     const state = this.engine.getState();
     if (state.phase === PHASES.MATCH_END || state.phase === PHASES.HERO_PICK) return;
@@ -1187,6 +1282,13 @@ class DiceThroneApp {
       chatMessages: this.chatMessages,
       unreadChat: this.unreadChat,
       reconnectInfo: this.reconnectInfo,
+      briefingPause: this.waitingForPeerBriefing
+        ? {
+            active: true,
+            remainingSec: this.briefingWaitRemainingSec,
+            isSpectator: this.isSpectator,
+          }
+        : null,
       cardShowcase: this.cardShowcase,
       defenseShowcase: this.defenseShowcase,
     });
