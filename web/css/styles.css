@@ -485,9 +485,13 @@ body {
 /* =================== ARENA — DARK GRIMOIRE (2_dark_grimoire_v2.jpg EXACT PROPORTIONS) =================== */
 #screen-arena {
   display: none;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   gap: 6px;
   padding: 6px 8px 6px;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 #screen-arena.active { display: grid; }
@@ -606,10 +610,103 @@ body {
 .portrait-frame-svg {
   position: absolute;
   inset: 0;
+  z-index: 3;
   width: 100%;
   height: 100%;
   display: block;
   pointer-events: none;
+}
+
+/* Subtle pulsing status aura around portrait rim for active DoTs (burn / poison / bleed) */
+.portrait-status-fx {
+  position: absolute;
+  inset: 4px;
+  z-index: 2;
+  pointer-events: none;
+  animation: statusAuraPulse 1.8s ease-in-out infinite;
+}
+
+.portrait-status-fx.fx-bleed {
+  box-shadow: inset 0 0 12px 2px rgba(220, 38, 38, 0.78);
+}
+.portrait-status-fx.fx-burn {
+  box-shadow: inset 0 0 13px 2px rgba(249, 115, 22, 0.82);
+}
+.portrait-status-fx.fx-poison {
+  box-shadow: inset 0 0 13px 2px rgba(34, 197, 94, 0.8);
+}
+.portrait-status-fx.fx-burn.fx-poison {
+  box-shadow:
+    inset 0 6px 12px rgba(249, 115, 22, 0.78),
+    inset 0 -6px 12px rgba(34, 197, 94, 0.8);
+}
+
+@keyframes statusAuraPulse {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+
+/* Clickable compact status badges pinned along the bottom edge of the hero portrait */
+.portrait-statuses {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  justify-content: center;
+  align-content: flex-end;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.portrait-status-badge {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1.5px solid #0e0a09;
+  background: rgba(24, 18, 15, 0.92);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.88);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.1s ease;
+}
+
+.portrait-status-badge:active { transform: scale(0.92); }
+
+.portrait-status-badge.bleed { background: #6b1414; border-color: #f87171; }
+.portrait-status-badge.burn { background: #7c2d12; border-color: #fb923c; box-shadow: 0 0 6px rgba(249, 115, 22, 0.65), 0 2px 4px rgba(0, 0, 0, 0.88); }
+.portrait-status-badge.poison { background: #14532d; border-color: #4ade80; box-shadow: 0 0 6px rgba(34, 197, 94, 0.65), 0 2px 4px rgba(0, 0, 0, 0.88); }
+.portrait-status-badge.enraged { background: #9a3412; border-color: #fdba74; }
+.portrait-status-badge.fire_mastery { background: #78350f; border-color: #fbbf24; box-shadow: 0 0 6px rgba(251, 191, 36, 0.55), 0 2px 4px rgba(0, 0, 0, 0.88); }
+.portrait-status-badge.armor { background: #1e3a5f; border-color: #60a5fa; }
+.portrait-status-badge.evasive { background: #4c1d95; border-color: #c084fc; box-shadow: 0 0 6px rgba(192, 132, 252, 0.6), 0 2px 4px rgba(0, 0, 0, 0.88); }
+
+.portrait-status-count {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 11px;
+  height: 11px;
+  padding: 0 2px;
+  border-radius: 99px;
+  background: #0e0a09;
+  border: 1px solid #f2cf83;
+  color: #fff6e0;
+  font-family: var(--font-ui);
+  font-size: 8px;
+  font-weight: 900;
+  line-height: 9px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .player-info {
@@ -1375,16 +1472,24 @@ body {
 
 /* 3. FULL-WIDTH 6 Weathered Parchment Skill Strips (Compact, 2-Line Typography, Riveted Iron Ends) */
 .skills-panel {
+  min-width: 0;
   min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: center;
 }
 
 .skill-rows {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -1394,8 +1499,11 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
   height: 50px;
   padding: 5px 12px 5px 8px;
+  overflow: hidden;
   border-radius: 3px;
   background:
     radial-gradient(ellipse at 18% 50%, rgba(255, 246, 224, 0.24), transparent 55%),
@@ -1495,8 +1603,9 @@ body {
 .skill-strip-row2 {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ready-chip {
@@ -1528,6 +1637,7 @@ body {
   font-weight: 700;
   color: var(--ink-brown);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .skill-strip.ready .skill-strip-req {
@@ -1539,6 +1649,9 @@ body {
   font-weight: 800;
   color: #6e1812;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .skill-strip.ready .skill-strip-eff {
@@ -1745,12 +1858,22 @@ body {
 #btn-primary-cta {
   flex: 1 1 auto;
   min-width: 0;
+  height: 44px;
   min-height: 44px;
   border-radius: 0;
   clip-path: polygon(14px 0%, calc(100% - 14px) 0%, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0% 50%);
   padding: 8px 16px;
   font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
   filter: drop-shadow(0 0 10px rgba(217, 78, 36, 0.38)) drop-shadow(0 4px 7px rgba(0, 0, 0, 0.8));
+}
+
+#btn-primary-cta span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #btn-primary-cta .ico {
@@ -1760,6 +1883,7 @@ body {
 .btn-cp-action {
   flex: 0 0 auto;
   min-width: 96px;
+  height: 44px;
   min-height: 44px;
   padding: 7px 11px;
   border-radius: 6px;
@@ -2715,6 +2839,8 @@ body {
   .vs-header { height: 68px; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr); }
   .vs-banner-bar { left: 46px; right: 46px; top: 9px; bottom: 9px; }
   .portrait-frame { width: 54px; height: 64px; }
+  .portrait-status-badge { width: 15px; height: 15px; font-size: 10px; }
+  .portrait-status-count { min-width: 10px; height: 10px; font-size: 7.5px; line-height: 8px; }
   .player-info { padding: 15px 10px 0 6px; }
   .player-card.right .player-info { padding: 15px 6px 0 10px; }
   .player-name { font-size: 11px; }

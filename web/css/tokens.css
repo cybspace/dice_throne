@@ -64,3 +64,13 @@
   --hero-accent: #d8b263;
   --hero-glow: rgba(216, 178, 99, 0.46);
 }
+
+[data-theme='pyromancer'] {
+  --hero-accent: #f97316;
+  --hero-glow: rgba(249, 115, 22, 0.46);
+}
+
+[data-theme='shadow'] {
+  --hero-accent: #a855f7;
+  --hero-glow: rgba(168, 85, 247, 0.46);
+}

@@ -290,7 +290,10 @@ export class SceneRenderer {
       (state.phase === PHASES.OFFENSE_ROLL || state.phase === PHASES.SKILL_SELECT) &&
       state.dice.length === 5;
 
-    this._renderSkillRows(activeHero, evals, { canApplySkill });
+    this._renderSkillRows(activeHero, evals, {
+      canApplySkill,
+      hasRolled: state.dice.length === 5,
+    });
 
     // 4. Primary Action Row (Roll CTA + Tactical CP Cards button)
     this._renderCta(state, { canAct, isSpectator, briefingPause, evals });
@@ -367,20 +370,31 @@ export class SceneRenderer {
     el.className = `player-card ${side}${isActive ? ' active-turn' : ''}`;
     const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
 
-    const statusHtml = Object.entries(player.statuses)
-      .filter(([, count]) => count > 0)
+    const activeStatuses = Object.entries(player.statuses).filter(([, count]) => count > 0);
+    const statusHtml = activeStatuses
       .map(([id, count]) => {
         const def = getStatusDef(id);
         if (!def) return '';
-        const label = def.stackable && count > 1 ? `${def.short} ${count}` : def.short;
-        return `<button type="button" class="status-pill ${id}" data-status-id="${id}">${svgIcon(def.icon)}<span>${label}</span></button>`;
+        const countBadge = count > 1 ? `<span class="portrait-status-count">${count}</span>` : '';
+        const title = count > 1 ? `${def.name} (${count})` : def.name;
+        return `<button type="button" class="portrait-status-badge ${id}" data-status-id="${id}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${svgIcon(def.icon)}${countBadge}</button>`;
       })
       .join('');
+
+    const fxClasses = [];
+    if (player.statuses.burn > 0) fxClasses.push('fx-burn');
+    if (player.statuses.poison > 0) fxClasses.push('fx-poison');
+    if (player.statuses.bleed > 0) fxClasses.push('fx-bleed');
+    const portraitFxHtml = fxClasses.length
+      ? `<span class="portrait-status-fx ${fxClasses.join(' ')}" aria-hidden="true"></span>`
+      : '';
 
     el.innerHTML = `
       <div class="portrait-frame">
         <img class="portrait-img" src="${hero.portraitUrl}" alt="${hero.name}" />
+        ${portraitFxHtml}
         <svg class="portrait-frame-svg" aria-hidden="true"><use href="#ui-portrait-frame"></use></svg>
+        ${statusHtml ? `<div class="portrait-statuses">${statusHtml}</div>` : ''}
       </div>
       <div class="player-info">
         <span class="player-name">${escapeHtml(hero.name)}</span>
@@ -392,7 +406,6 @@ export class SceneRenderer {
         </div>
         <div class="player-bottom-meta">
           <span class="cp-plaque"><span class="cp-plaque-rim"><span class="cp-plaque-inner">${player.cp} CP</span></span></span>
-          <div class="status-pills">${statusHtml}</div>
         </div>
       </div>
     `;
@@ -743,7 +756,7 @@ export class SceneRenderer {
     }
   }
 
-  _renderSkillRows(hero, evalItems, { canApplySkill }) {
+  _renderSkillRows(hero, evalItems, { canApplySkill, hasRolled = true }) {
     this.els.skillRows.innerHTML = evalItems
       .map((item) => {
         const s = item.skill;
@@ -762,7 +775,9 @@ export class SceneRenderer {
           ? canApplySkill
             ? `<button type="button" class="btn-apply-inline" data-apply-skill="${s.id}">ПРИМЕНИТЬ</button>`
             : ''
-          : `<span class="missing-hint ${item.hintTone}">${item.missingHint}</span>`;
+          : hasRolled
+            ? `<span class="missing-hint ${item.hintTone}">${item.missingHint}</span>`
+            : '';
 
         return `
           <div class="${cls.join(' ')}" data-inspect-skill="${s.id}">
