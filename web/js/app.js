@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.6';
+const APP_VERSION = 'v0.7.7';
 
 class DiceThroneApp {
   constructor() {
@@ -68,9 +68,13 @@ class DiceThroneApp {
     this.lastCombatAt = 0;
     this.cardShowcase = null;
     this.defenseShowcase = null;
+    this.evasionShowcase = null;
     this._pendingDefenseShowcase = null;
+    this._pendingEvasionShowcase = null;
     this.showcaseTimer = null;
+    this.evasionRevealTimer = null;
     this.showcaseUntil = 0;
+    this._restartTimerAfterShowcases = false;
     this.dotQueue = [];
     this.dotTimer = null;
     this.dotPlaybackActive = false;
@@ -1036,15 +1040,19 @@ class DiceThroneApp {
   _enqueueUpkeepDot(payload) {
     if (!this.dotPlaybackActive) {
       this.dotPlaybackActive = true;
+      this._stopClock();
+      clearTimeout(this.aiTimer);
+      this.dotQueue.push(payload);
+      if (this._isEvasionBlockingTurn()) {
+        // Wait until the visible Evasion die finishes before ticking start-of-turn DoTs
+        return;
+      }
       this.visualStateOverride = {
         actor: payload.actor,
         hp: payload.hpBefore,
         statuses: payload.statusesBefore ? { ...payload.statusesBefore } : null,
       };
       this.activeDotBanner = null;
-      this._stopClock();
-      clearTimeout(this.aiTimer);
-      this.dotQueue.push(payload);
       // Distinct pause after strike before start-of-turn DoT (Poison / Burn / Bleed) ticks
       this.dotTimer = setTimeout(() => this._playNextDotTick(), 1150);
     } else {
@@ -1128,22 +1136,55 @@ class DiceThroneApp {
 
   _clearShowcases() {
     clearTimeout(this.showcaseTimer);
+    clearTimeout(this.evasionRevealTimer);
     this.showcaseTimer = null;
+    this.evasionRevealTimer = null;
     this.cardShowcase = null;
     this.defenseShowcase = null;
+    this.evasionShowcase = null;
     this._pendingDefenseShowcase = null;
+    this._pendingEvasionShowcase = null;
     this.showcaseUntil = 0;
+    this._restartTimerAfterShowcases = false;
+    if (!this.dotPlaybackActive) {
+      this.visualStateOverride = null;
+    }
+  }
+
+  _isEvasionBlockingTurn() {
+    return Boolean(this.evasionShowcase || this._pendingEvasionShowcase);
   }
 
   _dismissShowcases() {
-    if (!this.cardShowcase && !this.defenseShowcase) return;
+    if (!this.cardShowcase && !this.defenseShowcase && !this.evasionShowcase) return;
     if (this.cardShowcase && this._pendingDefenseShowcase) {
       // Advance immediately from card showcase to defense showcase
       clearTimeout(this.showcaseTimer);
       this.cardShowcase = null;
-      this._activateDefenseShowcase(this._pendingDefenseShowcase);
+      const nextDef = this._pendingDefenseShowcase;
       this._pendingDefenseShowcase = null;
+      this._activateDefenseShowcase(nextDef, this._pendingEvasionShowcase ? 1850 : 2800);
       this.renderArena();
+      return;
+    }
+    if (this.cardShowcase && this._pendingEvasionShowcase) {
+      clearTimeout(this.showcaseTimer);
+      this.cardShowcase = null;
+      const nextEv = this._pendingEvasionShowcase;
+      this._pendingEvasionShowcase = null;
+      this._activateEvasionShowcase(nextEv);
+      return;
+    }
+    if (this.defenseShowcase && this._pendingEvasionShowcase) {
+      clearTimeout(this.showcaseTimer);
+      this.defenseShowcase = null;
+      const nextEv = this._pendingEvasionShowcase;
+      this._pendingEvasionShowcase = null;
+      this._activateEvasionShowcase(nextEv);
+      return;
+    }
+    if (this.evasionShowcase) {
+      this._finishEvasionShowcase();
       return;
     }
     this._clearShowcases();
@@ -1154,6 +1195,7 @@ class DiceThroneApp {
   _activateCardShowcase(data, durationMs) {
     clearTimeout(this.showcaseTimer);
     this.defenseShowcase = null;
+    this.evasionShowcase = null;
     this.cardShowcase = data;
     this.showcaseUntil = Date.now() + durationMs;
     this.showcaseTimer = setTimeout(() => {
@@ -1161,7 +1203,12 @@ class DiceThroneApp {
       if (this._pendingDefenseShowcase) {
         const nextDef = this._pendingDefenseShowcase;
         this._pendingDefenseShowcase = null;
-        this._activateDefenseShowcase(nextDef);
+        this._activateDefenseShowcase(nextDef, this._pendingEvasionShowcase ? 1850 : 2800);
+      } else if (this._pendingEvasionShowcase) {
+        const nextEv = this._pendingEvasionShowcase;
+        this._pendingEvasionShowcase = null;
+        this._activateEvasionShowcase(nextEv);
+        return;
       } else {
         this.showcaseUntil = 0;
       }
@@ -1178,10 +1225,102 @@ class DiceThroneApp {
     this.renderer.markDiceRolled(indices);
     this.showcaseTimer = setTimeout(() => {
       this.defenseShowcase = null;
+      if (this._pendingEvasionShowcase) {
+        const nextEv = this._pendingEvasionShowcase;
+        this._pendingEvasionShowcase = null;
+        this._activateEvasionShowcase(nextEv);
+        return;
+      }
       this.showcaseUntil = 0;
       this.renderArena();
       this._scheduleAiIfNeeded();
     }, durationMs);
+  }
+
+  _activateEvasionShowcase(evData) {
+    clearTimeout(this.showcaseTimer);
+    clearTimeout(this.evasionRevealTimer);
+    this.cardShowcase = null;
+    this.defenseShowcase = null;
+    this.evasionShowcase = { ...evData, revealed: false };
+    this.showcaseUntil = Date.now() + 2500;
+    this.renderer.markDiceRolled([0]);
+    this.sfx.playDiceRoll(1);
+    this.tg.haptic('medium');
+    this.renderArena();
+
+    this.evasionRevealTimer = setTimeout(() => {
+      this._revealEvasionOutcome();
+    }, 720);
+
+    this.showcaseTimer = setTimeout(() => {
+      this._finishEvasionShowcase();
+    }, 2500);
+  }
+
+  _revealEvasionOutcome() {
+    if (!this.evasionShowcase || this.evasionShowcase.revealed) return;
+    clearTimeout(this.evasionRevealTimer);
+    this.evasionRevealTimer = null;
+    this.evasionShowcase.revealed = true;
+
+    if (this.dotPlaybackActive && this.dotQueue.length > 0) {
+      const firstDot = this.dotQueue[0];
+      this.visualStateOverride = {
+        actor: firstDot.actor,
+        hp: firstDot.hpBefore,
+        statuses: firstDot.statusesBefore ? { ...firstDot.statusesBefore } : null,
+      };
+    } else {
+      this.visualStateOverride = null;
+    }
+
+    if (this.engine && this.evasionShowcase.combatPayload) {
+      this._playCombatImpact(this.evasionShowcase.combatPayload, this.engine.getState());
+    }
+
+    if (this._pendingMatchEndState && !this.dotPlaybackActive) {
+      const endState = this._pendingMatchEndState;
+      this._pendingMatchEndState = null;
+      this._handleMatchEnd(endState);
+    }
+
+    this.renderArena();
+  }
+
+  _finishEvasionShowcase() {
+    if (this.evasionShowcase && !this.evasionShowcase.revealed) {
+      this._revealEvasionOutcome();
+    }
+    clearTimeout(this.showcaseTimer);
+    clearTimeout(this.evasionRevealTimer);
+    this.showcaseTimer = null;
+    this.evasionRevealTimer = null;
+    this.evasionShowcase = null;
+    this.showcaseUntil = 0;
+
+    if (this.dotPlaybackActive && this.dotQueue.length > 0 && !this.dotTimer) {
+      this.dotTimer = setTimeout(() => this._playNextDotTick(), 550);
+      this.renderArena();
+      return;
+    }
+
+    const restartTimer = this._restartTimerAfterShowcases;
+    const hotseatToast = this._hotseatTurnToastAfterDots;
+    this._restartTimerAfterShowcases = false;
+    if (!this.dotPlaybackActive) {
+      this._hotseatTurnToastAfterDots = null;
+      this.visualStateOverride = null;
+    }
+
+    if (restartTimer && !this.dotPlaybackActive) {
+      this._restartPhaseTimer();
+    }
+    if (hotseatToast && !this.dotPlaybackActive) {
+      this.showToast(hotseatToast);
+    }
+    this.renderArena();
+    this._scheduleAiIfNeeded();
   }
 
   _formatCombatBreakdown(combat) {
@@ -1228,7 +1367,14 @@ class DiceThroneApp {
   }
 
   _canLocalAct(state) {
-    if (this.isSpectator || this._isBriefingPaused() || this.dotPlaybackActive) return false;
+    if (
+      this.isSpectator ||
+      this._isBriefingPaused() ||
+      this.dotPlaybackActive ||
+      this._isEvasionBlockingTurn()
+    ) {
+      return false;
+    }
     const expected = getExpectedActor(state);
     if (expected === null) return false;
     return (
@@ -1249,6 +1395,11 @@ class DiceThroneApp {
         if (this.mode === 'hotseat') {
           this._hotseatTurnToastAfterDots = `Ход: ${this.playerNames[payload.activePlayer]}`;
         }
+      } else if (this._isEvasionBlockingTurn()) {
+        this._restartTimerAfterShowcases = true;
+        if (this.mode === 'hotseat') {
+          this._hotseatTurnToastAfterDots = `Ход: ${this.playerNames[payload.activePlayer]}`;
+        }
       } else {
         this._restartPhaseTimer();
         if (this.mode === 'hotseat') {
@@ -1259,12 +1410,15 @@ class DiceThroneApp {
       this._enqueueUpkeepDot(payload);
     } else if (type === 'DICE_ROLLED') {
       if (this.dotPlaybackActive) this._clearDotPlayback();
-      if (this.cardShowcase || this.defenseShowcase) this._clearShowcases();
+      if (this.cardShowcase || this.defenseShowcase || this._isEvasionBlockingTurn()) {
+        this._clearShowcases();
+      }
       this.renderer.markDiceRolled(payload.rolledIndices);
       this.sfx.playDiceRoll(payload.rolledIndices.length);
       this.tg.haptic('medium');
     } else if (type === 'CARD_PLAYED') {
       if (this.dotPlaybackActive) this._clearDotPlayback();
+      if (this._isEvasionBlockingTurn()) this._clearShowcases();
       this.sfx.playFate();
       this.tg.haptic('medium');
       this.fx.burst(0.5, 0.36, '#c084fc', 24);
@@ -1324,72 +1478,58 @@ class DiceThroneApp {
         summaryText: `Защита: блок ${payload.outcome.block}${payload.outcome.counter ? ` · ответка ${payload.outcome.counter}` : ''}${payload.outcome.heal ? ` · +${payload.outcome.heal} HP` : ''}${payload.outcome.cp ? ` · +${payload.outcome.cp} CP` : ''}${fireGained ? ` · +${fireGained} Огонь` : ''}`,
       };
     } else if (type === 'COMBAT_RESOLVED') {
-      const defIsLeft = payload.defender === persp;
-      const defX = defIsLeft ? 0.25 : 0.75;
-      const atkX = defIsLeft ? 0.75 : 0.25;
-      const atkHero = getHeroById(state.players[payload.attacker].heroId);
       this.lastCombatAt = Date.now();
-
-      this.fx.playSpellAnimation(payload.skillId, {
-        fromY: 0.44,
-        toY: 0.14,
-        ultimate: payload.ultimate,
-      });
-
       const breakdown = this._formatCombatBreakdown(payload);
-      if (this._pendingDefenseShowcase) {
-        this._pendingDefenseShowcase.summaryText = breakdown;
-        if (!this.cardShowcase) {
-          const defData = this._pendingDefenseShowcase;
-          this._pendingDefenseShowcase = null;
-          this._activateDefenseShowcase(defData, 2800);
-        }
-      }
 
-      this.showSpellBanner({
-        title: payload.skillName,
-        sub: breakdown,
-        crestIcon: atkHero ? atkHero.crestIcon : 'ui-crown',
-        theme: atkHero ? atkHero.theme : 'berserker',
-        ultimate: payload.ultimate,
-      });
+      if (payload.evadeRoll != null) {
+        // Defer combat impact & HP drop until the visible 3D Evasion die lands!
+        const defHero = getHeroById(state.players[payload.defender].heroId);
+        this.visualStateOverride = {
+          actor: payload.defender,
+          hp: payload.defenderHpBefore,
+          statuses: payload.defenderStatusesBefore ? { ...payload.defenderStatusesBefore } : null,
+        };
+        this._stopClock();
+        clearTimeout(this.aiTimer);
 
-      if (payload.evaded) {
-        this.fx.playSpellAnimation('evade', { fromY: 0.16, toY: 0.16 });
-        this.fx.floatText(defX, 0.16, 'УКЛОНЕНИЕ!', '#c084fc', false);
-        this.sfx.playFate();
-      } else {
-        if (payload.evadeRoll != null) {
-          this.fx.floatText(defX, 0.22, `УКЛ. × (${payload.evadeRoll})`, '#c4b5fd', false);
-        }
-        if (payload.finalDamage > 0) {
-          const isBig = payload.ultimate || payload.finalDamage >= 8;
-          this.fx.floatText(defX, 0.16, `-${payload.finalDamage} HP`, payload.ultimate ? '#ff7a84' : '#f4d282', isBig);
-          if (isBig) {
-            this.fx.shake(this.screens.arena);
-            this.sfx.playUltimate();
-            this.tg.haptic('heavy');
-          } else {
-            this.sfx.playHit(false);
-            this.tg.haptic('medium');
+        const evData = {
+          hero: defHero,
+          roll: payload.evadeRoll,
+          evaded: Boolean(payload.evaded),
+          damageAvoided: payload.evadeDamageAvoided || payload.rawDamage,
+          finalDamage: payload.finalDamage,
+          skillName: payload.skillName,
+          combatPayload: payload,
+        };
+
+        if (this._pendingDefenseShowcase) {
+          this._pendingDefenseShowcase.summaryText = `Защита: блок ${payload.blocked} · осталось ${evData.damageAvoided} ур. → бросок Уклонения!`;
+          this._pendingEvasionShowcase = evData;
+          if (!this.cardShowcase) {
+            const defData = this._pendingDefenseShowcase;
+            this._pendingDefenseShowcase = null;
+            this._activateDefenseShowcase(defData, 1850);
           }
-        } else if (payload.blocked > 0 || payload.armorMitigated > 0) {
-          this.fx.floatText(defX, 0.16, 'БЛОК!', '#7dd3fc', false);
-          this.sfx.playBlock();
+        } else if (this.cardShowcase) {
+          this._pendingEvasionShowcase = evData;
+        } else {
+          this._activateEvasionShowcase(evData);
         }
-      }
-
-      if (payload.counterDamage > 0) {
-        this.fx.floatText(atkX, 0.16, `-${payload.counterDamage} ОТВ.`, '#fb923c', false);
-      }
-      if (payload.attackerHeal > 0) {
-        this.fx.burst(atkX, 0.14, '#2fd67c', 16);
-        this.fx.floatText(atkX, 0.14, `+${payload.attackerHeal} HP`, '#6ee7b7', false);
+      } else {
+        if (this._pendingDefenseShowcase) {
+          this._pendingDefenseShowcase.summaryText = breakdown;
+          if (!this.cardShowcase) {
+            const defData = this._pendingDefenseShowcase;
+            this._pendingDefenseShowcase = null;
+            this._activateDefenseShowcase(defData, 2800);
+          }
+        }
+        this._playCombatImpact(payload, state);
       }
     } else if (type === 'MATCH_ENDED') {
       this._clearPeerBriefingWait();
       this._stopClock();
-      if (this.dotPlaybackActive) {
+      if (this.dotPlaybackActive || this._isEvasionBlockingTurn()) {
         this._pendingMatchEndState = state;
       } else {
         this._handleMatchEnd(state);
@@ -1398,6 +1538,68 @@ class DiceThroneApp {
 
     this.renderArena();
     this._scheduleAiIfNeeded();
+  }
+
+  _playCombatImpact(payload, state) {
+    const persp = this._currentPerspective(state);
+    const defIsLeft = payload.defender === persp;
+    const defX = defIsLeft ? 0.25 : 0.75;
+    const atkX = defIsLeft ? 0.75 : 0.25;
+    const atkHero = getHeroById(state.players[payload.attacker].heroId);
+    const breakdown = this._formatCombatBreakdown(payload);
+
+    this.fx.playSpellAnimation(payload.skillId, {
+      fromY: 0.44,
+      toY: 0.14,
+      ultimate: payload.ultimate,
+    });
+
+    this.showSpellBanner({
+      title: payload.skillName,
+      sub: breakdown,
+      crestIcon: atkHero ? atkHero.crestIcon : 'ui-crown',
+      theme: atkHero ? atkHero.theme : 'berserker',
+      ultimate: payload.ultimate,
+    });
+
+    if (payload.evaded) {
+      this.fx.playSpellAnimation('evade', { fromY: 0.16, toY: 0.16 });
+      this.fx.floatText(defX, 0.16, 'УКЛОНЕНИЕ!', '#c084fc', false);
+      this.sfx.playFate();
+    } else {
+      if (payload.evadeRoll != null) {
+        this.fx.floatText(defX, 0.22, `УКЛ. × (${payload.evadeRoll})`, '#c4b5fd', false);
+      }
+      if (payload.finalDamage > 0) {
+        const isBig = payload.ultimate || payload.finalDamage >= 8;
+        this.fx.floatText(
+          defX,
+          0.16,
+          `-${payload.finalDamage} HP`,
+          payload.ultimate ? '#ff7a84' : '#f4d282',
+          isBig
+        );
+        if (isBig) {
+          this.fx.shake(this.screens.arena);
+          this.sfx.playUltimate();
+          this.tg.haptic('heavy');
+        } else {
+          this.sfx.playHit(false);
+          this.tg.haptic('medium');
+        }
+      } else if (payload.blocked > 0 || payload.armorMitigated > 0) {
+        this.fx.floatText(defX, 0.16, 'БЛОК!', '#7dd3fc', false);
+        this.sfx.playBlock();
+      }
+    }
+
+    if (payload.counterDamage > 0) {
+      this.fx.floatText(atkX, 0.16, `-${payload.counterDamage} ОТВ.`, '#fb923c', false);
+    }
+    if (payload.attackerHeal > 0) {
+      this.fx.burst(atkX, 0.14, '#2fd67c', 16);
+      this.fx.floatText(atkX, 0.14, `+${payload.attackerHeal} HP`, '#6ee7b7', false);
+    }
   }
 
   dispatchPlayerAction(type, payload = {}) {
@@ -1481,7 +1683,7 @@ class DiceThroneApp {
 
   _scheduleAiIfNeeded() {
     clearTimeout(this.aiTimer);
-    if (this._isBriefingPaused() || this.dotPlaybackActive) return;
+    if (this._isBriefingPaused() || this.dotPlaybackActive || this._isEvasionBlockingTurn()) return;
     if (this.mode !== 'ai' || !this.engine) return;
     const st = this.engine.getState();
     if (st.phase === PHASES.MATCH_END) return;
@@ -1654,9 +1856,11 @@ class DiceThroneApp {
         : null,
       cardShowcase: this.cardShowcase,
       defenseShowcase: this.defenseShowcase,
+      evasionShowcase: this.evasionShowcase,
       visualStateOverride: this.visualStateOverride,
       activeDotBanner: this.activeDotBanner,
       dotPlaybackActive: this.dotPlaybackActive,
+      evasionBlocking: this._isEvasionBlockingTurn(),
     });
   }
 

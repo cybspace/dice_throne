@@ -255,9 +255,11 @@ export class SceneRenderer {
       briefingPause,
       cardShowcase,
       defenseShowcase,
+      evasionShowcase,
       visualStateOverride,
       activeDotBanner,
       dotPlaybackActive,
+      evasionBlocking,
     } = ctx;
 
     const selfIdx = perspective;
@@ -328,6 +330,7 @@ export class SceneRenderer {
       briefingPause,
       cardShowcase,
       defenseShowcase,
+      evasionShowcase,
       activeDotBanner,
     });
 
@@ -349,7 +352,14 @@ export class SceneRenderer {
     });
 
     // 4. Primary Action Row (Roll CTA + Tactical CP Cards button)
-    this._renderCta(state, { canAct, isSpectator, briefingPause, dotPlaybackActive, evals });
+    this._renderCta(state, {
+      canAct,
+      isSpectator,
+      briefingPause,
+      dotPlaybackActive,
+      evasionBlocking,
+      evals,
+    });
 
     const hasFiveDice = state.dice.length === 5;
     const isSelfOffense =
@@ -525,7 +535,7 @@ export class SceneRenderer {
   /** Build or reuse persistent 3D 6-face bone dice DOM nodes so CSS 3D spins animate fluidly! */
   _ensureDice3dNodes(hero, count) {
     if (this.diceDomHeroId === hero.id && this.diceDomCount === count) {
-      return;
+      return false;
     }
     this.diceDomHeroId = hero.id;
     this.diceDomCount = count;
@@ -597,6 +607,7 @@ export class SceneRenderer {
         }
       });
     });
+    return true;
   }
 
   _describeDefenseDie(hero, val) {
@@ -630,6 +641,7 @@ export class SceneRenderer {
       briefingPause,
       cardShowcase,
       defenseShowcase,
+      evasionShowcase,
       activeDotBanner,
     }
   ) {
@@ -656,8 +668,9 @@ export class SceneRenderer {
     }
 
     const showCard = Boolean(cardShowcase);
-    const showDefenseResult = !showCard && Boolean(defenseShowcase);
-    this._showcaseActiveNow = showCard || showDefenseResult;
+    const showEvasion = !showCard && Boolean(evasionShowcase);
+    const showDefenseResult = !showCard && !showEvasion && Boolean(defenseShowcase);
+    this._showcaseActiveNow = showCard || showEvasion || showDefenseResult;
 
     const activeCard = this.activeCardId ? getCardById(this.activeCardId) : null;
     const isQuietCard = Boolean(
@@ -673,6 +686,14 @@ export class SceneRenderer {
         : 'ПАУЗА • ОЖИДАНИЕ СОПЕРНИКА';
     } else if (showCard) {
       this.els.stageTitle.textContent = `КАРТА CP • ${cardShowcase.cardName.toUpperCase()}`;
+    } else if (showEvasion) {
+      if (!evasionShowcase.revealed) {
+        this.els.stageTitle.textContent = 'УКЛОНЕНИЕ • БРОСОК КУБА (НУЖНО 5–6)';
+      } else if (evasionShowcase.evaded) {
+        this.els.stageTitle.textContent = `УКЛОНЕНИЕ УСПЕШНО • КУБ ${evasionShowcase.roll}`;
+      } else {
+        this.els.stageTitle.textContent = `УКЛОНЕНИЕ ПРОМАХ • КУБ ${evasionShowcase.roll}`;
+      }
     } else if (activeDotBanner) {
       this.els.stageTitle.textContent = activeDotBanner;
     } else if (showDefenseResult) {
@@ -694,7 +715,8 @@ export class SceneRenderer {
     }
 
     // Reaction bar replaces #stage-title at the very top of the board so top-row dice digits stay 100% visible
-    const inReaction = state.phase === PHASES.REACTION_WINDOW && !showCard && !showDefenseResult;
+    const inReaction =
+      state.phase === PHASES.REACTION_WINDOW && !showCard && !showEvasion && !showDefenseResult;
     this.els.reactionBar.classList.toggle('visible', inReaction);
     this.els.stageTitle.classList.toggle('hidden', inReaction);
     if (inReaction) {
@@ -721,6 +743,11 @@ export class SceneRenderer {
       displayHero = cardShowcase.hero || activeHero;
       dieCount = 5;
       displayDice = cardShowcase.dice;
+      hasRolled = true;
+    } else if (showEvasion) {
+      displayHero = evasionShowcase.hero || defenderHero;
+      dieCount = 1;
+      displayDice = [evasionShowcase.roll];
       hasRolled = true;
     } else if (showDefenseResult) {
       displayHero = defenseShowcase.hero;
@@ -753,7 +780,7 @@ export class SceneRenderer {
         (!isQuietCard || this.activeCardDieIndex !== null)
     );
 
-    this._ensureDice3dNodes(displayHero, dieCount);
+    const diceNodesRecreated = this._ensureDice3dNodes(displayHero, dieCount);
     this.els.diceRow.classList.toggle('defense-row', dieCount <= 4);
 
     const heldArr =
@@ -779,14 +806,27 @@ export class SceneRenderer {
       btn.classList.toggle('card-pickable', isCardPickable);
       btn.classList.toggle('card-target', isCardTarget);
       btn.classList.toggle('card-affected', isCardAffected);
-      btn.classList.toggle('defense-die', showDefenseResult || (isDefensePhase && !showCard));
+      btn.classList.toggle('defense-die', showDefenseResult || (isDefensePhase && !showCard && !showEvasion));
+      btn.classList.toggle('evade-die', showEvasion);
+      btn.classList.toggle('evade-win', Boolean(showEvasion && evasionShowcase.revealed && evasionShowcase.evaded));
+      btn.classList.toggle('evade-miss', Boolean(showEvasion && evasionShowcase.revealed && !evasionShowcase.evaded));
 
-      // Per-die badge below the cube (defense effect or card value delta)
+      // Per-die badge below the cube (defense effect, evasion outcome, or card value delta)
       const badgeEl = btn.querySelector('.die3d-badge');
       if (badgeEl) {
         if (isCardAffected && cardShowcase.oldVal != null && cardShowcase.newVal != null) {
           badgeEl.className = 'die3d-badge visible badge-card';
           badgeEl.textContent = `${cardShowcase.oldVal} → ${cardShowcase.newVal}`;
+        } else if (showEvasion) {
+          if (evasionShowcase.revealed) {
+            badgeEl.className = evasionShowcase.evaded
+              ? 'die3d-badge visible badge-evade-win'
+              : 'die3d-badge visible badge-miss';
+            badgeEl.textContent = evasionShowcase.evaded ? 'УКЛОНЕНИЕ!' : 'ПРОМАХ (5–6)';
+          } else {
+            badgeEl.className = 'die3d-badge';
+            badgeEl.textContent = '';
+          }
         } else if (showDefenseResult) {
           const info = this._describeDefenseDie(displayHero, val);
           badgeEl.className = `die3d-badge visible ${info.cls}`;
@@ -804,6 +844,13 @@ export class SceneRenderer {
         const spins = this.spinCycles[idx] || 0;
         const spinX = spins * (idx % 2 === 0 ? 360 : 720);
         const spinY = spins * (idx % 2 === 0 ? 720 : 360);
+        if (diceNodesRecreated && this.pendingBounceIndices.includes(idx)) {
+          // Force an initial orientation paint so newly created 3D dice visibly tumble on roll
+          cube.style.transition = 'none';
+          cube.style.transform = `rotateX(${base.x + spinX - 360}deg) rotateY(${base.y + spinY - 720}deg)`;
+          void cube.offsetWidth;
+          cube.style.transition = '';
+        }
         cube.style.transform = `rotateX(${base.x + spinX}deg) rotateY(${base.y + spinY}deg)`;
       }
 
@@ -815,12 +862,23 @@ export class SceneRenderer {
     });
     this.pendingBounceIndices = [];
 
-    // Stage sub-info strip (card result, defense breakdown, or incoming attack preview)
+    // Stage sub-info strip (card result, evasion roll, defense breakdown, or incoming attack preview)
     const subEl = this.els.stageSubInfo;
     if (subEl) {
       if (showCard) {
         subEl.className = `stage-sub-info visible ${cardShowcase.tone || 'card'}`;
         subEl.textContent = cardShowcase.text;
+      } else if (showEvasion) {
+        if (!evasionShowcase.revealed) {
+          subEl.className = 'stage-sub-info visible card';
+          subEl.textContent = `Бросок Уклонения от «${evasionShowcase.skillName}» (${evasionShowcase.damageAvoided} ур.)...`;
+        } else if (evasionShowcase.evaded) {
+          subEl.className = 'stage-sub-info visible evade-win';
+          subEl.textContent = `Выпало ${evasionShowcase.roll} (нужно 5–6) — весь урон (${evasionShowcase.damageAvoided}) избежен!`;
+        } else {
+          subEl.className = 'stage-sub-info visible evade-miss';
+          subEl.textContent = `Выпало ${evasionShowcase.roll} (нужно 5–6) — промах, проходит ${evasionShowcase.finalDamage} ур.`;
+        }
       } else if (showDefenseResult) {
         subEl.className = 'stage-sub-info visible defense';
         subEl.textContent = defenseShowcase.summaryText;
@@ -950,7 +1008,7 @@ export class SceneRenderer {
     }
   }
 
-  _renderCta(state, { canAct, isSpectator, briefingPause, dotPlaybackActive, evals }) {
+  _renderCta(state, { canAct, isSpectator, briefingPause, dotPlaybackActive, evasionBlocking, evals }) {
     const btnMain = this.els.btnPrimaryCta;
     const boneL = svgIcon('ui-dice-bone');
     const boneR = svgIcon('ui-dice-bone');
@@ -961,6 +1019,13 @@ export class SceneRenderer {
       btnMain.textContent = isSpectator
         ? 'ИГРОКИ ЧИТАЮТ ПРАВИЛА...'
         : 'СОПЕРНИК ЧИТАЕТ ПРАВИЛА...';
+      return;
+    }
+
+    if (evasionBlocking) {
+      btnMain.className = 'btn btn-bronze';
+      btnMain.disabled = true;
+      btnMain.textContent = 'БРОСОК УКЛОНЕНИЯ...';
       return;
     }
 

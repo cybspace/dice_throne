@@ -683,6 +683,11 @@ export class GameEngine {
       armorMitigated: 0,
       evaded: false,
       evadeRoll: null,
+      evadeDamageAvoided: 0,
+      defenderHpBefore: defender.hp,
+      defenderHpAfter: defender.hp,
+      defenderStatusesBefore: { ...defender.statuses },
+      defenderStatusesAfter: { ...defender.statuses },
       finalDamage: 0,
       counterDamage: 0,
       attackerHeal: 0,
@@ -729,6 +734,7 @@ export class GameEngine {
         if (dmg > 0 && defender.statuses.evasive > 0 && !pending.skill.ultimate) {
           const evadeRoll = this.rng.nextInt(1, 6);
           summary.evadeRoll = evadeRoll;
+          summary.evadeDamageAvoided = dmg;
           defender.statuses.evasive -= 1;
           if (defender.statuses.evasive <= 0) delete defender.statuses.evasive;
           if (evadeRoll >= 5) {
@@ -790,6 +796,8 @@ export class GameEngine {
       if (eff.targetStatus && defender.hp > 0) {
         this._applyStatus(defender, eff.targetStatus);
       }
+      summary.defenderHpAfter = defender.hp;
+      summary.defenderStatusesAfter = { ...defender.statuses };
 
       const parts = [];
       if (summary.evaded) parts.push(`${defHero.name} УКЛОНЕНИЕ (куб ${summary.evadeRoll})`);

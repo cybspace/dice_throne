@@ -1355,6 +1355,42 @@ body {
   filter: blur(7px);
 }
 
+.die3d-btn.evade-die {
+  --cube: 62px;
+  --z: 31px;
+}
+
+.die3d-btn.evade-die .die3d-shadow {
+  background: rgba(192, 132, 252, 0.78);
+  filter: blur(8px);
+  transform: scale(1.25);
+}
+
+.die3d-btn.evade-die .die3d-face {
+  border-color: #c084fc;
+  box-shadow: inset 0 0 12px rgba(192, 132, 252, 0.45);
+}
+
+.die3d-btn.evade-win .die3d-shadow {
+  background: rgba(168, 85, 247, 0.95);
+  filter: blur(11px);
+  transform: scale(1.45);
+}
+
+.die3d-btn.evade-win .die3d-face {
+  border-color: #e9d5ff;
+  box-shadow: inset 0 0 16px rgba(192, 132, 252, 0.85);
+}
+
+.die3d-btn.evade-miss .die3d-shadow {
+  background: rgba(224, 62, 75, 0.68);
+  filter: blur(7px);
+}
+
+.die3d-btn.evade-miss .die3d-face {
+  border-color: #9f3a44;
+}
+
 .die3d-badge {
   display: none;
   position: absolute;
@@ -1378,6 +1414,7 @@ body {
 .die3d-badge.badge-counter { background: #7c2d12; border-color: #fb923c; color: #ffedd5; }
 .die3d-badge.badge-miss { background: #26211e; border-color: #574a40; color: #a89f96; }
 .die3d-badge.badge-card { background: #4c1d95; border-color: #d8b4fe; color: #f5f3ff; }
+.die3d-badge.badge-evade-win { background: #4c1d95; border-color: #e9d5ff; color: #f5f3ff; }
 
 .stage-sub-info {
   display: none;
@@ -1405,6 +1442,8 @@ body {
 .stage-sub-info.card { border-color: #c084fc; color: #f5f3ff; background: rgba(34, 15, 56, 0.94); }
 .stage-sub-info.disrupted { border-color: #4ade80; color: #dcfce7; background: rgba(14, 42, 26, 0.94); }
 .stage-sub-info.survived { border-color: #fbbf24; color: #fef3c7; background: rgba(48, 28, 10, 0.94); }
+.stage-sub-info.evade-win { border-color: #c084fc; color: #f5f3ff; background: rgba(46, 16, 78, 0.95); }
+.stage-sub-info.evade-miss { border-color: #e03e4b; color: #fee2e2; background: rgba(48, 14, 18, 0.94); }
 
 .die3d-btn.empty .die3d-face {
   background: linear-gradient(145deg, #4b3d33, #29201a);
