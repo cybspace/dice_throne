@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.5';
+const APP_VERSION = 'v0.7.6';
 
 class DiceThroneApp {
   constructor() {
@@ -71,6 +71,14 @@ class DiceThroneApp {
     this._pendingDefenseShowcase = null;
     this.showcaseTimer = null;
     this.showcaseUntil = 0;
+    this.dotQueue = [];
+    this.dotTimer = null;
+    this.dotPlaybackActive = false;
+    this.visualStateOverride = null;
+    this.activeDotBanner = null;
+    this._restartTimerAfterDots = false;
+    this._hotseatTurnToastAfterDots = null;
+    this._pendingMatchEndState = null;
     this.pendingSwUpdate = false;
     this.reloadingSw = false;
     this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
@@ -638,6 +646,7 @@ class DiceThroneApp {
     clearTimeout(this.aiTimer);
     this._stopClock();
     this._clearShowcases();
+    this._clearDotPlayback();
     this._clearPeerBriefingWait();
     this.renderer.closeEmoteBar();
     this.briefingActive = false;
@@ -1007,8 +1016,114 @@ class DiceThroneApp {
     if (this.unsubEngine) this.unsubEngine();
     this.engine = engine;
     this._clearShowcases();
+    this._clearDotPlayback();
     this.renderer.resetTurnSelection();
     this.unsubEngine = engine.subscribe((evt) => this._onEngineEvent(evt));
+  }
+
+  _clearDotPlayback() {
+    clearTimeout(this.dotTimer);
+    this.dotTimer = null;
+    this.dotQueue = [];
+    this.dotPlaybackActive = false;
+    this.visualStateOverride = null;
+    this.activeDotBanner = null;
+    this._restartTimerAfterDots = false;
+    this._hotseatTurnToastAfterDots = null;
+    this._pendingMatchEndState = null;
+  }
+
+  _enqueueUpkeepDot(payload) {
+    if (!this.dotPlaybackActive) {
+      this.dotPlaybackActive = true;
+      this.visualStateOverride = {
+        actor: payload.actor,
+        hp: payload.hpBefore,
+        statuses: payload.statusesBefore ? { ...payload.statusesBefore } : null,
+      };
+      this.activeDotBanner = null;
+      this._stopClock();
+      clearTimeout(this.aiTimer);
+      this.dotQueue.push(payload);
+      // Distinct pause after strike before start-of-turn DoT (Poison / Burn / Bleed) ticks
+      this.dotTimer = setTimeout(() => this._playNextDotTick(), 1150);
+    } else {
+      this.dotQueue.push(payload);
+    }
+  }
+
+  _playNextDotTick() {
+    if (!this.engine || !this.dotPlaybackActive) {
+      this._clearDotPlayback();
+      return;
+    }
+    const dot = this.dotQueue.shift();
+    if (!dot) {
+      this._finishDotPlayback();
+      return;
+    }
+
+    const state = this.engine.getState();
+    const persp = this._currentPerspective(state);
+    const targetX = dot.actor === persp ? 0.25 : 0.75;
+    const color =
+      dot.status === 'burn'
+        ? '#f97316'
+        : dot.status === 'poison'
+          ? '#4ade80'
+          : '#e03e4b';
+    const label =
+      dot.status === 'burn'
+        ? `-${dot.damage} ОЖОГ`
+        : dot.status === 'poison'
+          ? `-${dot.damage} ЯД`
+          : `-${dot.damage} КРОВ.`;
+    const banner =
+      dot.status === 'burn'
+        ? `НАЧАЛО ХОДА • ОЖОГ -${dot.damage} HP`
+        : dot.status === 'poison'
+          ? `НАЧАЛО ХОДА • ЯД -${dot.damage} HP`
+          : `НАЧАЛО ХОДА • КРОВОТЕЧЕНИЕ -${dot.damage} HP${dot.cleansed ? ` (СНЯТО)` : ''}`;
+
+    this.visualStateOverride = {
+      actor: dot.actor,
+      hp: dot.hpAfter,
+      statuses: dot.statusesAfter ? { ...dot.statusesAfter } : null,
+    };
+    this.activeDotBanner = banner;
+    this.renderArena();
+
+    this.fx.burst(targetX, 0.14, color, 22);
+    this.fx.floatText(targetX, 0.16, label, color, false);
+    this.sfx.playHit(false);
+    this.tg.haptic('light');
+
+    if (this.dotQueue.length > 0) {
+      this.dotTimer = setTimeout(() => this._playNextDotTick(), 750);
+    } else {
+      this.dotTimer = setTimeout(() => this._finishDotPlayback(), 600);
+    }
+  }
+
+  _finishDotPlayback() {
+    const pendingEnd = this._pendingMatchEndState;
+    const restartTimer = this._restartTimerAfterDots;
+    const hotseatToast = this._hotseatTurnToastAfterDots;
+    this._clearDotPlayback();
+
+    if (pendingEnd) {
+      this._handleMatchEnd(pendingEnd);
+      this.renderArena();
+      return;
+    }
+    if (restartTimer) {
+      this._restartPhaseTimer();
+    }
+    if (hotseatToast) {
+      this.showToast(hotseatToast);
+    }
+    this.renderArena();
+    this._scheduleAiIfNeeded();
   }
 
   _clearShowcases() {
@@ -1087,6 +1202,9 @@ class DiceThroneApp {
       if (combat.evaded) {
         math += ` → УКЛОНЕНИЕ (куб ${combat.evadeRoll})`;
       } else {
+        if (combat.evadeRoll != null) {
+          math += ` · Укл. × (куб ${combat.evadeRoll})`;
+        }
         if (combat.armorMitigated > 0) {
           math += ` − ${combat.armorMitigated} Броня`;
         }
@@ -1110,7 +1228,7 @@ class DiceThroneApp {
   }
 
   _canLocalAct(state) {
-    if (this.isSpectator || this._isBriefingPaused()) return false;
+    if (this.isSpectator || this._isBriefingPaused() || this.dotPlaybackActive) return false;
     const expected = getExpectedActor(state);
     if (expected === null) return false;
     return (
@@ -1126,33 +1244,27 @@ class DiceThroneApp {
 
     if (type === 'TURN_STARTED') {
       this.renderer.resetTurnSelection();
-      this._restartPhaseTimer();
-      if (this.mode === 'hotseat') {
-        this.showToast(`Ход: ${this.playerNames[payload.activePlayer]}`);
+      if (this.dotPlaybackActive) {
+        this._restartTimerAfterDots = true;
+        if (this.mode === 'hotseat') {
+          this._hotseatTurnToastAfterDots = `Ход: ${this.playerNames[payload.activePlayer]}`;
+        }
+      } else {
+        this._restartPhaseTimer();
+        if (this.mode === 'hotseat') {
+          this.showToast(`Ход: ${this.playerNames[payload.activePlayer]}`);
+        }
       }
     } else if (type === 'UPKEEP_DOT') {
-      const targetX = payload.actor === persp ? 0.25 : 0.75;
-      const color =
-        payload.status === 'burn'
-          ? '#f97316'
-          : payload.status === 'poison'
-            ? '#4ade80'
-            : '#e03e4b';
-      const label =
-        payload.status === 'burn'
-          ? `-${payload.damage} ОЖОГ`
-          : payload.status === 'poison'
-            ? `-${payload.damage} ЯД`
-            : `-${payload.damage} КРОВ.`;
-      this.fx.burst(targetX, 0.14, color, 18);
-      this.fx.floatText(targetX, 0.15, label, color, false);
-      this.sfx.playHit(false);
+      this._enqueueUpkeepDot(payload);
     } else if (type === 'DICE_ROLLED') {
+      if (this.dotPlaybackActive) this._clearDotPlayback();
       if (this.cardShowcase || this.defenseShowcase) this._clearShowcases();
       this.renderer.markDiceRolled(payload.rolledIndices);
       this.sfx.playDiceRoll(payload.rolledIndices.length);
       this.tg.haptic('medium');
     } else if (type === 'CARD_PLAYED') {
+      if (this.dotPlaybackActive) this._clearDotPlayback();
       this.sfx.playFate();
       this.tg.haptic('medium');
       this.fx.burst(0.5, 0.36, '#c084fc', 24);
@@ -1246,20 +1358,25 @@ class DiceThroneApp {
         this.fx.playSpellAnimation('evade', { fromY: 0.16, toY: 0.16 });
         this.fx.floatText(defX, 0.16, 'УКЛОНЕНИЕ!', '#c084fc', false);
         this.sfx.playFate();
-      } else if (payload.finalDamage > 0) {
-        const isBig = payload.ultimate || payload.finalDamage >= 8;
-        this.fx.floatText(defX, 0.16, `-${payload.finalDamage} HP`, payload.ultimate ? '#ff7a84' : '#f4d282', isBig);
-        if (isBig) {
-          this.fx.shake(this.screens.arena);
-          this.sfx.playUltimate();
-          this.tg.haptic('heavy');
-        } else {
-          this.sfx.playHit(false);
-          this.tg.haptic('medium');
+      } else {
+        if (payload.evadeRoll != null) {
+          this.fx.floatText(defX, 0.22, `УКЛ. × (${payload.evadeRoll})`, '#c4b5fd', false);
         }
-      } else if (payload.blocked > 0 || payload.armorMitigated > 0) {
-        this.fx.floatText(defX, 0.16, 'БЛОК!', '#7dd3fc', false);
-        this.sfx.playBlock();
+        if (payload.finalDamage > 0) {
+          const isBig = payload.ultimate || payload.finalDamage >= 8;
+          this.fx.floatText(defX, 0.16, `-${payload.finalDamage} HP`, payload.ultimate ? '#ff7a84' : '#f4d282', isBig);
+          if (isBig) {
+            this.fx.shake(this.screens.arena);
+            this.sfx.playUltimate();
+            this.tg.haptic('heavy');
+          } else {
+            this.sfx.playHit(false);
+            this.tg.haptic('medium');
+          }
+        } else if (payload.blocked > 0 || payload.armorMitigated > 0) {
+          this.fx.floatText(defX, 0.16, 'БЛОК!', '#7dd3fc', false);
+          this.sfx.playBlock();
+        }
       }
 
       if (payload.counterDamage > 0) {
@@ -1272,7 +1389,11 @@ class DiceThroneApp {
     } else if (type === 'MATCH_ENDED') {
       this._clearPeerBriefingWait();
       this._stopClock();
-      this._handleMatchEnd(state);
+      if (this.dotPlaybackActive) {
+        this._pendingMatchEndState = state;
+      } else {
+        this._handleMatchEnd(state);
+      }
     }
 
     this.renderArena();
@@ -1360,7 +1481,7 @@ class DiceThroneApp {
 
   _scheduleAiIfNeeded() {
     clearTimeout(this.aiTimer);
-    if (this._isBriefingPaused()) return;
+    if (this._isBriefingPaused() || this.dotPlaybackActive) return;
     if (this.mode !== 'ai' || !this.engine) return;
     const st = this.engine.getState();
     if (st.phase === PHASES.MATCH_END) return;
@@ -1533,6 +1654,9 @@ class DiceThroneApp {
         : null,
       cardShowcase: this.cardShowcase,
       defenseShowcase: this.defenseShowcase,
+      visualStateOverride: this.visualStateOverride,
+      activeDotBanner: this.activeDotBanner,
+      dotPlaybackActive: this.dotPlaybackActive,
     });
   }
 

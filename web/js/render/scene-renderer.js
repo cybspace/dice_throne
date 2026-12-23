@@ -255,12 +255,25 @@ export class SceneRenderer {
       briefingPause,
       cardShowcase,
       defenseShowcase,
+      visualStateOverride,
+      activeDotBanner,
+      dotPlaybackActive,
     } = ctx;
 
     const selfIdx = perspective;
     const oppIdx = 1 - perspective;
     const selfP = state.players[selfIdx];
     const oppP = state.players[oppIdx];
+    const applyVisualOverride = (p, idx) =>
+      visualStateOverride && visualStateOverride.actor === idx
+        ? {
+            ...p,
+            hp: visualStateOverride.hp ?? p.hp,
+            statuses: visualStateOverride.statuses || p.statuses,
+          }
+        : p;
+    const selfDisplay = applyVisualOverride(selfP, selfIdx);
+    const oppDisplay = applyVisualOverride(oppP, oppIdx);
     const selfHero = getHeroById(selfP.heroId);
     const oppHero = getHeroById(oppP.heroId);
     if (!selfHero || !oppHero) return;
@@ -277,7 +290,7 @@ export class SceneRenderer {
 
     // 1. Top Gothic VS Header (persistent DOM nodes so HP CSS transitions animate smoothly)
     this._renderPlayerCard(this.els.cardLeft, {
-      player: selfP,
+      player: selfDisplay,
       hero: selfHero,
       name: names[selfIdx],
       isActive: expectedActor === selfIdx,
@@ -285,7 +298,7 @@ export class SceneRenderer {
     });
 
     this._renderPlayerCard(this.els.cardRight, {
-      player: oppP,
+      player: oppDisplay,
       hero: oppHero,
       name: names[oppIdx],
       isActive: expectedActor === oppIdx,
@@ -315,6 +328,7 @@ export class SceneRenderer {
       briefingPause,
       cardShowcase,
       defenseShowcase,
+      activeDotBanner,
     });
 
     // 3. Full-Width 6 Parchment Skill Strips
@@ -335,7 +349,7 @@ export class SceneRenderer {
     });
 
     // 4. Primary Action Row (Roll CTA + Tactical CP Cards button)
-    this._renderCta(state, { canAct, isSpectator, briefingPause, evals });
+    this._renderCta(state, { canAct, isSpectator, briefingPause, dotPlaybackActive, evals });
 
     const hasFiveDice = state.dice.length === 5;
     const isSelfOffense =
@@ -616,6 +630,7 @@ export class SceneRenderer {
       briefingPause,
       cardShowcase,
       defenseShowcase,
+      activeDotBanner,
     }
   ) {
     const rollNum = 3 - state.rollsLeft;
@@ -658,6 +673,8 @@ export class SceneRenderer {
         : 'ПАУЗА • ОЖИДАНИЕ СОПЕРНИКА';
     } else if (showCard) {
       this.els.stageTitle.textContent = `КАРТА CP • ${cardShowcase.cardName.toUpperCase()}`;
+    } else if (activeDotBanner) {
+      this.els.stageTitle.textContent = activeDotBanner;
     } else if (showDefenseResult) {
       this.els.stageTitle.textContent = `ЗАЩИТА: ${defenseShowcase.hero.name.toUpperCase()} • РЕЗУЛЬТАТ`;
     } else if (activeCard && !isQuietCard) {
@@ -933,7 +950,7 @@ export class SceneRenderer {
     }
   }
 
-  _renderCta(state, { canAct, isSpectator, briefingPause, evals }) {
+  _renderCta(state, { canAct, isSpectator, briefingPause, dotPlaybackActive, evals }) {
     const btnMain = this.els.btnPrimaryCta;
     const boneL = svgIcon('ui-dice-bone');
     const boneR = svgIcon('ui-dice-bone');
@@ -944,6 +961,13 @@ export class SceneRenderer {
       btnMain.textContent = isSpectator
         ? 'ИГРОКИ ЧИТАЮТ ПРАВИЛА...'
         : 'СОПЕРНИК ЧИТАЕТ ПРАВИЛА...';
+      return;
+    }
+
+    if (dotPlaybackActive) {
+      btnMain.className = 'btn btn-bronze';
+      btnMain.disabled = true;
+      btnMain.textContent = 'НАЧАЛО ХОДА...';
       return;
     }
 

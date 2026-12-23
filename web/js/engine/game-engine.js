@@ -315,6 +315,8 @@ export class GameEngine {
 
     // Upkeep DoT 1: Bleed (2 dmg per stack, roll 5-6 removes 1 stack)
     if (player.statuses.bleed > 0) {
+      const hpBefore = player.hp;
+      const statusesBefore = { ...player.statuses };
       const dmg = player.statuses.bleed * 2;
       player.hp = Math.max(0, player.hp - dmg);
       this.state.players[1 - pIdx].stats.damageDealt += dmg;
@@ -328,7 +330,17 @@ export class GameEngine {
         `${hero.name} теряет ${dmg} HP от Кровотечения (куб снятия: ${roll}${cleansed ? ' — снято!' : ''}).`,
         'debuff'
       );
-      this._emit('UPKEEP_DOT', { actor: pIdx, status: 'bleed', damage: dmg, roll, cleansed });
+      this._emit('UPKEEP_DOT', {
+        actor: pIdx,
+        status: 'bleed',
+        damage: dmg,
+        roll,
+        cleansed,
+        hpBefore,
+        hpAfter: player.hp,
+        statusesBefore,
+        statusesAfter: { ...player.statuses },
+      });
       if (player.hp <= 0) {
         this._finishMatch(1 - pIdx, false, 'DOT_KO');
         return;
@@ -337,13 +349,23 @@ export class GameEngine {
 
     // Upkeep DoT 2: Burn (3 dmg per stack, then 1 stack burns off)
     if (player.statuses.burn > 0) {
+      const hpBefore = player.hp;
+      const statusesBefore = { ...player.statuses };
       const dmg = player.statuses.burn * 3;
       player.hp = Math.max(0, player.hp - dmg);
       this.state.players[1 - pIdx].stats.damageDealt += dmg;
       player.statuses.burn -= 1;
       if (player.statuses.burn <= 0) delete player.statuses.burn;
       this._pushLog(`${hero.name} теряет ${dmg} HP от Ожога.`, 'debuff');
-      this._emit('UPKEEP_DOT', { actor: pIdx, status: 'burn', damage: dmg });
+      this._emit('UPKEEP_DOT', {
+        actor: pIdx,
+        status: 'burn',
+        damage: dmg,
+        hpBefore,
+        hpAfter: player.hp,
+        statusesBefore,
+        statusesAfter: { ...player.statuses },
+      });
       if (player.hp <= 0) {
         this._finishMatch(1 - pIdx, false, 'DOT_KO');
         return;
@@ -352,11 +374,21 @@ export class GameEngine {
 
     // Upkeep DoT 3: Poison (1 dmg per stack, persistent — never decays on its own)
     if (player.statuses.poison > 0) {
+      const hpBefore = player.hp;
+      const statusesBefore = { ...player.statuses };
       const dmg = player.statuses.poison;
       player.hp = Math.max(0, player.hp - dmg);
       this.state.players[1 - pIdx].stats.damageDealt += dmg;
       this._pushLog(`${hero.name} теряет ${dmg} HP от Яда.`, 'debuff');
-      this._emit('UPKEEP_DOT', { actor: pIdx, status: 'poison', damage: dmg });
+      this._emit('UPKEEP_DOT', {
+        actor: pIdx,
+        status: 'poison',
+        damage: dmg,
+        hpBefore,
+        hpAfter: player.hp,
+        statusesBefore,
+        statusesAfter: { ...player.statuses },
+      });
       if (player.hp <= 0) {
         this._finishMatch(1 - pIdx, false, 'DOT_KO');
         return;
@@ -761,7 +793,10 @@ export class GameEngine {
 
       const parts = [];
       if (summary.evaded) parts.push(`${defHero.name} УКЛОНЕНИЕ (куб ${summary.evadeRoll})`);
-      else if (summary.finalDamage > 0) parts.push(`${defHero.name} -${summary.finalDamage} HP`);
+      else {
+        if (summary.evadeRoll != null) parts.push(`Укл. × (куб ${summary.evadeRoll})`);
+        if (summary.finalDamage > 0) parts.push(`${defHero.name} -${summary.finalDamage} HP`);
+      }
       if (summary.armorMitigated > 0) parts.push(`Броня -${summary.armorMitigated}`);
       if (summary.counterDamage > 0) parts.push(`ответка -${summary.counterDamage} HP`);
       if (summary.attackerHeal > 0) parts.push(`${atkHero.name} +${summary.attackerHeal} HP`);
