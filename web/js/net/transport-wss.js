@@ -1,18 +1,29 @@
 /**
  * Serverless Multi-Relay WSS TransportAdapter (MQTT 3.1.1 over WSS + local BroadcastChannel mirror).
- * Includes standard port-443 WSS relays (NAT/VPN/Firewall friendly) plus fallback brokers.
- * Every message is encrypted with RoomCrypto (AES-GCM) before publishing.
+ * - Uses multiple independent live public MQTT WSS relays (including port-443 for mobile/VPN/firewall)
+ * - Detects and kills half-open "zombie" WebSockets via MQTT PINGREQ/PINGRESP watchdog
+ * - Reconnects immediately on TMA resume / focus / pageshow / online / visibilitychange
+ * - Every message is encrypted with RoomCrypto (AES-GCM) before publishing.
  */
 
 import { fnv1a32Hex, sha256HexSync } from '../engine/rng.js';
 import { RoomCrypto } from './crypto-room.js';
 
 const DEFAULT_RELAYS = [
-  'wss://mqtt.eclipseprojects.io/mqtt',
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-  'wss://test.mosquitto.org:8081/mqtt',
+  { url: 'wss://public.cloud.shiftr.io/', username: 'public', password: 'public' },
+  { url: 'wss://broker.emqx.io:8084/mqtt' },
+  { url: 'wss://broker.hivemq.com:8884/mqtt' },
+  { url: 'wss://mqtt.eclipseprojects.io/mqtt' },
 ];
+
+function normalizeRelay(entry) {
+  if (typeof entry === 'string') return { url: entry };
+  return {
+    url: entry.url,
+    username: entry.username || null,
+    password: entry.password || null,
+  };
+}
 
 function encodeRemainingLength(len) {
   const bytes = [];
@@ -46,13 +57,23 @@ function concatBytes(parts) {
   return out;
 }
 
-function buildMqttConnect(clientId) {
+function buildMqttConnect(clientId, username = null, password = null) {
   const proto = encodeUtf8('MQTT');
+  let flags = 0x02; // CleanSession
+  const payloadParts = [encodeUtf8(clientId)];
+  if (username) {
+    flags |= 0x80;
+    payloadParts.push(encodeUtf8(username));
+  }
+  if (password) {
+    flags |= 0x40;
+    payloadParts.push(encodeUtf8(password));
+  }
   const varHeader = concatBytes([
     proto,
-    new Uint8Array([0x04, 0x02, 0x00, 0x1e]), // MQTT 3.1.1, CleanSession, KeepAlive 30s
+    new Uint8Array([0x04, flags, 0x00, 0x19]), // MQTT 3.1.1, KeepAlive 25s
   ]);
-  const payload = encodeUtf8(clientId);
+  const payload = concatBytes(payloadParts);
   const rem = new Uint8Array(encodeRemainingLength(varHeader.length + payload.length));
   return concatBytes([new Uint8Array([0x10]), rem, varHeader, payload]);
 }
@@ -75,8 +96,11 @@ function buildMqttPublish(topic, payloadStr) {
 const MQTT_PINGREQ = new Uint8Array([0xc0, 0x00]);
 
 const MAX_RX_BUFFER_BYTES = 262144;
-const BASE_BACKOFF_MS = 2000;
-const MAX_BACKOFF_MS = 15000;
+const BASE_BACKOFF_MS = 1500;
+const MAX_BACKOFF_MS = 12000;
+const PING_INTERVAL_MS = 10000;
+const PONG_TIMEOUT_MS = 7500;
+const CONNECT_TIMEOUT_MS = 9000;
 
 /**
  * Parse one or more MQTT frames from a binary chunk, returning any trailing
@@ -117,6 +141,10 @@ export function parseMqttStream(buf) {
 
     if (type === 2 && body.length >= 2) {
       packets.push({ type: 'CONNACK', returnCode: body[1] });
+    } else if (type === 9) {
+      packets.push({ type: 'SUBACK' });
+    } else if (type === 13) {
+      packets.push({ type: 'PINGRESP' });
     } else if (type === 3 && body.length >= 2) {
       const topicLen = (body[0] << 8) | body[1];
       let payloadStart = 2 + topicLen;
@@ -134,10 +162,10 @@ export function parseMqttStream(buf) {
 
 export class WssMultiRelayTransport {
   /**
-   * @param {{ relays?: string[] }} [options]
+   * @param {{ relays?: Array<string | { url: string, username?: string, password?: string }> }} [options]
    */
   constructor(options = {}) {
-    this.relays = options.relays || DEFAULT_RELAYS;
+    this.relays = (options.relays || DEFAULT_RELAYS).map(normalizeRelay);
     this.crypto = null;
     this.topic = '';
     this.roomId = '';
@@ -153,10 +181,11 @@ export class WssMultiRelayTransport {
     this.statusListeners = new Set();
     this.closed = false;
     this.connectedCount = 0;
-    this._onOnline = () => this._resumeRelays();
+    this._onOnline = () => this.ensureConnected();
+    this._onFocus = () => this.ensureConnected();
     this._onVisibility = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        this._resumeRelays();
+        this.ensureConnected();
       }
     };
   }
@@ -219,79 +248,146 @@ export class WssMultiRelayTransport {
     this._emitStatus();
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this._onOnline);
+      window.addEventListener('focus', this._onFocus);
+      window.addEventListener('pageshow', this._onFocus);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this._onVisibility);
     }
-    for (const url of this.relays) {
-      this.backoffByUrl.set(url, BASE_BACKOFF_MS);
-      this._openRelay(url);
+    for (const relay of this.relays) {
+      this.backoffByUrl.set(relay.url, BASE_BACKOFF_MS);
+      this._openRelay(relay);
     }
 
-    this.pingTimer = setInterval(() => {
-      for (const entry of this.sockets.values()) {
-        if (entry.ready && entry.ws.readyState === WebSocket.OPEN) {
-          try {
-            entry.ws.send(MQTT_PINGREQ);
-          } catch {
-            // ignore transient send errors
-          }
+    this.pingTimer = setInterval(() => this._watchdogTick(), PING_INTERVAL_MS);
+  }
+
+  /**
+   * Re-open any dropped relays and immediately ping live ones to expose half-open zombie sockets.
+   * Called on TMA `activated`, window `focus`/`pageshow`/`online`, and `visibilitychange`.
+   */
+  ensureConnected() {
+    if (this.closed || !this.roomId) return;
+    const now = Date.now();
+    for (const relay of this.relays) {
+      const entry = this.sockets.get(relay.url);
+      if (!entry) {
+        clearTimeout(this.reconnectTimers.get(relay.url));
+        this.reconnectTimers.delete(relay.url);
+        this.backoffByUrl.set(relay.url, BASE_BACKOFF_MS);
+        this._openRelay(relay);
+      } else if (entry.ready && entry.ws.readyState === WebSocket.OPEN) {
+        if (!entry.awaitingPongSince) entry.awaitingPongSince = now;
+        try {
+          entry.ws.send(MQTT_PINGREQ);
+        } catch {
+          this._forceRecycleSocket(entry);
         }
-      }
-    }, 20000);
-  }
-
-  _resumeRelays() {
-    if (this.closed) return;
-    for (const url of this.relays) {
-      if (!this.sockets.has(url)) {
-        clearTimeout(this.reconnectTimers.get(url));
-        this.reconnectTimers.delete(url);
-        this.backoffByUrl.set(url, BASE_BACKOFF_MS);
-        this._openRelay(url);
+      } else if (!entry.ready && now - entry.openedAt >= CONNECT_TIMEOUT_MS) {
+        this._forceRecycleSocket(entry);
       }
     }
   }
 
-  _scheduleReconnect(url) {
+  _watchdogTick() {
+    if (this.closed) return;
+    const now = Date.now();
+    for (const entry of Array.from(this.sockets.values())) {
+      if (!entry.ready) {
+        if (now - entry.openedAt >= CONNECT_TIMEOUT_MS) {
+          this._forceRecycleSocket(entry);
+        }
+        continue;
+      }
+      if (entry.ws.readyState !== WebSocket.OPEN) {
+        this._forceRecycleSocket(entry);
+        continue;
+      }
+      if (entry.awaitingPongSince > 0 && now - entry.awaitingPongSince >= PONG_TIMEOUT_MS) {
+        // Half-open zombie socket (no PINGRESP received) -> kill & reconnect immediately
+        this._forceRecycleSocket(entry);
+        continue;
+      }
+      entry.awaitingPongSince = now;
+      try {
+        entry.ws.send(MQTT_PINGREQ);
+      } catch {
+        this._forceRecycleSocket(entry);
+      }
+    }
+  }
+
+  _forceRecycleSocket(entry) {
+    if (!entry) return;
+    if (entry.ready) {
+      entry.ready = false;
+      this.connectedCount = Math.max(0, this.connectedCount - 1);
+      this._emitStatus();
+    }
+    this.sockets.delete(entry.relay.url);
+    try {
+      entry.ws.onopen = null;
+      entry.ws.onmessage = null;
+      entry.ws.onerror = null;
+      entry.ws.onclose = null;
+      entry.ws.close();
+    } catch {
+      // ignore
+    }
+    this._scheduleReconnect(entry.relay);
+  }
+
+  _scheduleReconnect(relay) {
     if (this.closed) return;
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     const isHidden = typeof document !== 'undefined' && document.hidden;
     if (isOffline || isHidden) {
-      // Wait for window 'online' or 'visibilitychange' instead of draining battery
+      // Wait for window 'online', 'focus', 'visibilitychange', or TMA 'activated'
       return;
     }
-    const base = this.backoffByUrl.get(url) || BASE_BACKOFF_MS;
-    const next = Math.min(MAX_BACKOFF_MS, base * 2);
-    this.backoffByUrl.set(url, next);
-    const jitter = Math.floor(Math.random() * 600);
+    if (this.reconnectTimers.has(relay.url)) return;
+    const base = this.backoffByUrl.get(relay.url) || BASE_BACKOFF_MS;
+    const next = Math.min(MAX_BACKOFF_MS, Math.round(base * 1.8));
+    this.backoffByUrl.set(relay.url, next);
+    const jitter = Math.floor(Math.random() * 500);
     const timer = setTimeout(() => {
-      this.reconnectTimers.delete(url);
-      this._openRelay(url);
+      this.reconnectTimers.delete(relay.url);
+      this._openRelay(relay);
     }, base + jitter);
-    this.reconnectTimers.set(url, timer);
+    this.reconnectTimers.set(relay.url, timer);
   }
 
-  _openRelay(url) {
-    if (this.closed || this.sockets.has(url)) return;
+  _openRelay(relay) {
+    if (this.closed || this.sockets.has(relay.url)) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
-      const ws = new WebSocket(url, ['mqtt']);
+      const ws = new WebSocket(relay.url, ['mqtt']);
       ws.binaryType = 'arraybuffer';
-      const entry = { ws, ready: false, url, rxBuf: new Uint8Array(0) };
-      this.sockets.set(url, entry);
+      const now = Date.now();
+      const entry = {
+        ws,
+        ready: false,
+        relay,
+        openedAt: now,
+        lastRxAt: now,
+        awaitingPongSince: 0,
+        rxBuf: new Uint8Array(0),
+      };
+      this.sockets.set(relay.url, entry);
 
       ws.onopen = () => {
-        if (this.closed) {
+        if (this.closed || this.sockets.get(relay.url) !== entry) {
           ws.close();
           return;
         }
         const cid = `dtl_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-        ws.send(buildMqttConnect(cid));
+        ws.send(buildMqttConnect(cid, relay.username, relay.password));
       };
 
       ws.onmessage = (ev) => {
         if (this.closed || !(ev.data instanceof ArrayBuffer)) return;
+        entry.lastRxAt = Date.now();
+        entry.awaitingPongSince = 0;
         const incoming = new Uint8Array(ev.data);
         const chunk =
           entry.rxBuf.length > 0 ? concatBytes([entry.rxBuf, incoming]) : incoming;
@@ -305,7 +401,7 @@ export class WssMultiRelayTransport {
           if (pkt.type === 'CONNACK' && pkt.returnCode === 0) {
             if (!entry.ready) {
               entry.ready = true;
-              this.backoffByUrl.set(url, BASE_BACKOFF_MS);
+              this.backoffByUrl.set(relay.url, BASE_BACKOFF_MS);
               this.connectedCount += 1;
               ws.send(buildMqttSubscribe(1, this.topic));
               this._emitStatus();
@@ -317,13 +413,14 @@ export class WssMultiRelayTransport {
       };
 
       const onDrop = () => {
+        if (this.sockets.get(relay.url) !== entry) return;
         if (entry.ready) {
           entry.ready = false;
           this.connectedCount = Math.max(0, this.connectedCount - 1);
           this._emitStatus();
         }
-        this.sockets.delete(url);
-        this._scheduleReconnect(url);
+        this.sockets.delete(relay.url);
+        this._scheduleReconnect(relay);
       };
 
       ws.onerror = () => {
@@ -335,7 +432,7 @@ export class WssMultiRelayTransport {
       };
       ws.onclose = onDrop;
     } catch {
-      this._scheduleReconnect(url);
+      this._scheduleReconnect(relay);
     }
   }
 
@@ -346,7 +443,7 @@ export class WssMultiRelayTransport {
     const rawKey = `${raw.length}:${fnv1a32Hex(raw)}`;
     if (this.seenRaw.has(rawKey)) return;
     this.seenRaw.add(rawKey);
-    if (this.seenRaw.size > 800) {
+    if (this.seenRaw.size > 1200) {
       const firstRaw = this.seenRaw.values().next().value;
       this.seenRaw.delete(firstRaw);
     }
@@ -357,7 +454,7 @@ export class WssMultiRelayTransport {
     const dedupeKey = `${envelope.senderId}:${envelope.msgId}`;
     if (this.seenIds.has(dedupeKey)) return;
     this.seenIds.add(dedupeKey);
-    if (this.seenIds.size > 800) {
+    if (this.seenIds.size > 1200) {
       const first = this.seenIds.values().next().value;
       this.seenIds.delete(first);
     }
@@ -400,6 +497,8 @@ export class WssMultiRelayTransport {
     this.localPeerActive = false;
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this._onOnline);
+      window.removeEventListener('focus', this._onFocus);
+      window.removeEventListener('pageshow', this._onFocus);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this._onVisibility);
@@ -411,6 +510,10 @@ export class WssMultiRelayTransport {
     this.backoffByUrl.clear();
     for (const entry of this.sockets.values()) {
       try {
+        entry.ws.onopen = null;
+        entry.ws.onmessage = null;
+        entry.ws.onerror = null;
+        entry.ws.onclose = null;
         entry.ws.close();
       } catch {
         // ignore

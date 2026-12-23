@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы над проектом
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.7.1`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Текущая версия:** `v0.7.2`
 
 ---
 
@@ -69,5 +69,5 @@
   python tests/verify_project.py
   ```
 - **Ревизия документации (SSOT):** перед коммитом/пушем проверить, что все изменения правил/UX/архитектуры отражены в `GAME_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md` и `GEMINI.md`.
-- **Браузерные автотесты (`web/test.html`, 23/23 / 13 сьютов):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
+- **Браузерные автотесты (`web/test.html`, 25/25 / 15 сьютов):** запускать через локальный `ThreadingHTTPServer` в headless Chrome с `--virtual-time-budget=18000 --dump-dom` и проверять маркер `TESTS_PASSED` (состав тестов — в [ARCHITECTURE.md §7](./ARCHITECTURE.md)).
 - **Деплой:** пуш в `main` автоматически запускает публикацию на GitHub Pages через `.github/workflows/deploy-pages.yml`.

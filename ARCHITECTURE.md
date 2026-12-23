@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая реализация `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.7.1` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
+> **Актуальная версия:** `v0.7.2` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA  
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила и баланс) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [GEMINI.md](./GEMINI.md) (правила работы и грабли) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала)
 
 ---
@@ -64,12 +64,13 @@ web/js/
 
 - **`room-codec.js`:** кодирует `{ v, roomId, roomKeyHex, presetId }` в строгий Base64URL токен `startapp` длиной `≤ 512` символов.
 - **`crypto-room.js`:** шифрование `AES-128-GCM` (Web Crypto API) на базе `roomKeyHex` из токена комнаты — реле-брокер не имеет доступа к содержимому ходов и эмоций; XOR-фоллбэк (`e: 0`) запрещён при доступном `SubtleCrypto` (защита от downgrade).
-- **`transport-wss.js`:** Multi-Relay **MQTT 3.1.1 over WSS** (4 публичных брокера, приоритетный — стандартный порт `443` `wss://mqtt.eclipseprojects.io/mqtt` для прохождения VPN/файрволов, резерв: `broker.emqx.io:8084`, `broker.hivemq.com:8884`, `test.mosquitto.org:8081`) + локальное зеркало `BroadcastChannel`; per-socket сборка фрагментированных MQTT-фреймов (`parseMqttStream`), дедупликация сырого шифротекста до `AES-GCM decrypt`, exponential backoff с паузой в офлайне/фоне.
+- **`transport-wss.js`:** Multi-Relay **MQTT 3.1.1 over WSS** (4 независимых публичных брокера, приоритетный — живой порт `443` `wss://public.cloud.shiftr.io/` + `broker.emqx.io:8084`, `broker.hivemq.com:8884`, резерв `mqtt.eclipseprojects.io/mqtt` на порту `443`) + локальное зеркало `BroadcastChannel`; per-socket сборка фрагментированных MQTT-фреймов (`parseMqttStream` с разбором `CONNACK`/`SUBACK`/`PINGRESP`/`PUBLISH`), watchdog полуоткрытых «зомби»-сокетов (`PINGREQ` каждые `10 с`, принудительный recycle при отсутствии `PINGRESP` за `7.5 с`), `ensureConnected()` при возврате из фона/фокуса/TMA `activated`, дедупликация сырого шифротекста до `AES-GCM decrypt`, exponential backoff.
 - **`session-manager.js`:**
   - Роли: `P1` (хост), `P2` (соперник), `Spectator` (3-й+ участник; уникальный учёт зрителей через `Set`).
-  - Честный старт: `Commit-Reveal` (`SHA-256`) общего `matchSeed` и слепого выбора героев (`HERO_COMMIT` / `HERO_REVEAL`).
+  - Честный старт: `Commit-Reveal` (`SHA-256`) общего `matchSeed` и слепого выбора героев (`HERO_COMMIT` / `HERO_REVEAL`, с защитой от эхо-шторма `SEED_COMMIT`).
   - Эфемерные сигналы без инкремента `seq`: `PREVIEW_HOLD` (живые цепи на кубах соперника с проверкой `senderId`), `CHAT` (E2EE эмоции) и `BRIEFING_READY` (синхронизация готовности после 60-секундного инструктажа с идемпотентной переотправкой в `handshakeTimer` каждые `1.5 с`, эхо-подтверждением, передачей `briefingReady` в `SYNC_STATE` и автозавершением при `seq > 2`).
-  - Безопасность и Reconnect: `PING`/`PONG`, баннер переподключения с кнопкой `claimDisconnectWin`, `sendTimeoutAuto()` для детерминированного продвижения зависшего хода соперника, проверка авторизации `senderId` для `ACTION` и валидация `actionLog`/`stateHash` на изолированном `GameEngine` перед принятием `SYNC_STATE`, сохранение `actionLog[]` в `localStorage`, защита от отката состояния (`incomingSeq < currentSeq` игнорируется).
+  - Надёжная доставка и самолечение рассинхрона: `ACTION_ACK` + автоматическая переотправка неподтверждённого `ACTION` каждые `1.5 с` пока `peerKnownSeq < localAction.seq`; `PING`/`PONG` каждые `3.5 с` с передачей `{ seq, stateHash }` и мгновенным обменом `SYNC_REQ`/`SYNC_STATE` при любом расхождении; детерминированный арбитраж конфликта на равном `seq` (приоритет `P1`), ответ свежим `SYNC_STATE` на устаревший `SYNC_STATE`, `handleResume()` форсирует `transport.ensureConnected()`.
+  - Безопасность и Reconnect: баннер переподключения (порог `16 с`) с кнопкой `claimDisconnectWin`, `sendTimeoutAuto()` для детерминированного продвижения зависшего хода соперника, проверка авторизации `senderId` для `ACTION` и валидация `actionLog`/`stateHash` на изолированном `GameEngine` перед принятием `SYNC_STATE`, сохранение `actionLog[]` в `localStorage`, защита от отката состояния (`incomingSeq < currentSeq` игнорируется и отвечает свежим `SYNC_STATE`).
 - **`save-store.js`:** вне Telegram генерирует **per-tab `clientId` в `sessionStorage`**, чтобы 2 вкладки одного браузера получали разные идентификаторы и могли играть друг с другом.
 - **`chat-lobby.js` (`ChatLobbyDirectory`):** эфемерное лобби открытых столов группового чата по `chat_instance` Telegram (или `?chat=<id>` в браузере). Использует `chat_instance` как общий секрет группы (`deriveChatLobbyChannel` → приватный хэшированный MQTT-топик и AES-128-GCM ключ поверх `WssMultiRelayTransport`), чтобы публичный брокер не видел ни ID чата, ни `startapp`-токены; хост публикует `TABLE_ADVERT` каждые `4.5 с` (TTL `15 с`) до подключения соперника, гости запрашивают список через `TABLE_QUERY`, а при занятии/закрытии стола шлётся `TABLE_CLOSED` (с проверкой валидности токена через `decodeRoomToken`).
 
@@ -113,7 +114,7 @@ web/js/
 
 - **`scripts/bump_version.py`:** атомарный подъём `APP_VERSION` одной командой (`python scripts/bump_version.py vX.Y.Z`) во всех файлах кода, `importmap`, `sw.js`, `assets/manifest.json` и 4 `.md`-документах.
 - **`tests/verify_project.py`:** валидация синхронности `APP_VERSION` (`app.js`, `index.html` + `importmap` для всех `web/js/**/*.js`, `sw.js` и шапки всех 4 `.md`-документов), запрета `cache.addAll()` и требования `cache: 'no-store'` в `sw.js`, `manifest.webmanifest`, `PRECACHE_ASSETS`, бюджета `assets/manifest.json`, HTML/security lint + 100% соответствие `getElementById` с `index.html`, графа ESM-импортов и чистоты `js/engine/` (включая `Math.random` и `sessionStorage`), локальный HTTP 200 smoke-test всех файлов в `web/`.
-- **`web/test.html` + `web/tests/engine.test.js` (23 проверки / 13 сьютов):**
+- **`web/test.html` + `web/tests/engine.test.js` (25 проверок / 15 сьютов):**
   1. Комбо-матчер и умные подсказки (`missingHint`).
   2. Калькулятор защиты (3 куба Берсерка, 4 куба Паладина).
   3. `Commit-Reveal` и детерминированный `deriveMatchSeedSync`.
@@ -127,3 +128,5 @@ web/js/
   11. `parseMqttStream` — сборка фрагментированных MQTT `PUBLISH`-пакетов.
   12. `pickArenaForSeed` — детерминированный выбор одинаковой арены для обоих игроков и покрытие всех 4 столов.
   13. `ChatLobbyDirectory` — изоляция каналов по `chat_instance`, обнаружение открытых столов (`TABLE_QUERY` / `TABLE_ADVERT`), закрытие (`TABLE_CLOSED`) и отсев битых токенов.
+  14. Сетевая устойчивость `SessionManager` — авто-лечение потерянного `ACTION` через `PING`/`PONG` и детерминированное разрешение equal-seq split-brain конфликта (приоритет `P1`).
+  15. `parseMqttStream` — разбор управляющих MQTT-фреймов `SUBACK` и `PINGRESP` для watchdog зомби-сокетов.

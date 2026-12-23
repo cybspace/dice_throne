@@ -694,6 +694,154 @@ export async function runAllTests() {
     guestDir.stop();
   });
 
+  // 14. Online resilience: dropped ACTION self-heals via PING/PONG & equal-seq conflict resolves to P1
+  await test('SessionManager: dropped ACTION heals via PING/PONG and equal-seq split-brain resolves to P1', async () => {
+    const room = createRoomSpec('classic');
+    let partitioned = false;
+    let dropKind = null;
+    const peers = new Set();
+
+    function makeFaultyTransport() {
+      let crypto = null;
+      const msgL = new Set();
+      const statusL = new Set();
+      const node = {
+        onMessage: (cb) => {
+          msgL.add(cb);
+          return () => msgL.delete(cb);
+        },
+        onStatus: (cb) => {
+          statusL.add(cb);
+          return () => statusL.delete(cb);
+        },
+        async connect(r) {
+          crypto = new RoomCrypto(r.roomKeyHex);
+          peers.add(node);
+          statusL.forEach((cb) => cb({ status: 'online', connectedRelays: 1 }));
+        },
+        ensureConnected() {},
+        async send(env) {
+          if (!crypto || partitioned) return;
+          if (dropKind && env.kind === dropKind) {
+            dropKind = null; // drop once
+            return;
+          }
+          const raw = await crypto.encrypt(env);
+          for (const p of peers) {
+            if (p !== node) p._deliver(raw);
+          }
+        },
+        close() {
+          peers.delete(node);
+          crypto = null;
+        },
+        async _deliver(raw) {
+          if (!crypto) return;
+          const env = await crypto.decrypt(raw);
+          if (env) msgL.forEach((cb) => cb(env));
+        },
+      };
+      return node;
+    }
+
+    function makeStore() {
+      const m = new Map();
+      return {
+        saveMatch: (id, p) => m.set(id, p),
+        loadMatch: (id) => m.get(id) || null,
+      };
+    }
+
+    const waitUntil = async (fn, timeoutMs = 2500) => {
+      const start = Date.now();
+      while (!fn()) {
+        if (Date.now() - start > timeoutMs) throw new Error('Resilience E2E timeout');
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
+    const s1 = new SessionManager({
+      transport: makeFaultyTransport(),
+      saveStore: makeStore(),
+      localUser: { id: 'p1_res', name: 'P1' },
+      callbacks: {},
+    });
+    const s2 = new SessionManager({
+      transport: makeFaultyTransport(),
+      saveStore: makeStore(),
+      localUser: { id: 'p2_res', name: 'P2' },
+      callbacks: {},
+    });
+
+    try {
+      await s1.hostRoom(room);
+      await s2.joinRoom(room);
+      await waitUntil(() => s1.engine && s2.engine);
+
+      await s1.pickHero('berserker');
+      await s2.pickHero('paladin');
+      await waitUntil(() => s1.engine.peekState().seq === 2 && s2.engine.peekState().seq === 2);
+
+      // 1) Drop the ACTION frame so actor is at seq=3 while peer stays stuck at seq=2
+      const firstActor = s1.engine.peekState().activePlayer;
+      const active = firstActor === 0 ? s1 : s2;
+      const passive = firstActor === 0 ? s2 : s1;
+      dropKind = 'ACTION';
+      assert(
+        active.sendAction(ACTION_TYPES.ROLL_DICE, { held: [false, false, false, false, false] }).ok,
+        'Active rolls dice (packet intentionally dropped)'
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      assertEq(active.engine.peekState().seq, 3, 'Active advanced to seq=3');
+      assertEq(passive.engine.peekState().seq, 2, 'Passive missed ACTION and is at seq=2');
+
+      // Triggering PING immediately reconciles the missing ACTION via SYNC_STATE
+      active._sendPing();
+      await waitUntil(() => passive.engine.peekState().seq === 3);
+      assertEq(s1.engine.getStateHash(), s2.engine.getStateHash(), 'Healed dropped ACTION hash P1==P2');
+
+      // 2) Simulate equal-seq split-brain during a brief network partition
+      partitioned = true;
+      const turnActor = s1.engine.peekState().activePlayer;
+      const p1Act =
+        turnActor === 0
+          ? s1.sendAction(ACTION_TYPES.ROLL_DICE, { held: [true, false, false, false, false] })
+          : s1.sendTimeoutAuto(turnActor);
+      assert(p1Act.ok, 'P1 advances locally to seq=4 during partition');
+      const p2Act =
+        turnActor === 1
+          ? s2.sendAction(ACTION_TYPES.ROLL_DICE, { held: [false, true, false, false, false] })
+          : s2.sendTimeoutAuto(turnActor);
+      assert(p2Act.ok, 'P2 advances locally to a different seq=4 during partition');
+      assertEq(s1.engine.peekState().seq, 4, 'P1 at seq=4');
+      assertEq(s2.engine.peekState().seq, 4, 'P2 at seq=4');
+      assert(s1.engine.getStateHash() !== s2.engine.getStateHash(), 'Hashes diverged during partition');
+
+      const canonicalP1Hash = s1.engine.getStateHash();
+      partitioned = false;
+      s2._sendPing();
+      await waitUntil(() => s2.engine.getStateHash() === canonicalP1Hash);
+      assertEq(s1.engine.getStateHash(), canonicalP1Hash, 'P1 kept canonical state');
+      assertEq(s2.engine.getStateHash(), canonicalP1Hash, 'P2 converged to P1 canonical state');
+    } finally {
+      s1.leaveRoom();
+      s2.leaveRoom();
+    }
+  });
+
+  // 15. MQTT stream parser handles PINGRESP and SUBACK control frames
+  await test('MQTT stream parser decodes PINGRESP and SUBACK frames cleanly', () => {
+    const chunk = new Uint8Array([
+      0x90, 0x03, 0x00, 0x01, 0x00, // SUBACK
+      0xd0, 0x00, // PINGRESP
+    ]);
+    const res = parseMqttStream(chunk);
+    assertEq(res.packets.length, 2, 'Parsed 2 control frames');
+    assertEq(res.packets[0].type, 'SUBACK', 'First frame is SUBACK');
+    assertEq(res.packets[1].type, 'PINGRESP', 'Second frame is PINGRESP');
+    assertEq(res.remaining.length, 0, 'No trailing bytes');
+  });
+
   return results;
 }
 

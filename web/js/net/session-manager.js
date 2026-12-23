@@ -51,13 +51,19 @@ export class SessionManager {
     // Pre-match 60s briefing readiness sync (P1 & P2)
     this.briefingReady = [false, false];
 
-    // Heartbeat & reconnect tracking
+    // Heartbeat, reliable delivery & reconnect tracking
     this.lastPeerSeen = 0;
     this.heartbeatTimer = null;
     this.handshakeTimer = null;
     this.disconnectStartedAt = 0;
     this.netStatus = 'connecting';
     this.connectedRelays = 0;
+    this.peerKnownSeq = 0;
+    this.lastLocalAction = null; // { action, stateHash, sentAt }
+    this._lastSyncReqAt = 0;
+    this._lastSyncReqKey = '';
+    this._lastSyncSendAt = 0;
+    this._lastSyncSendKey = '';
 
     this._unsubMsg = this.transport.onMessage((env) => this._onEnvelope(env));
     this._unsubStatus = this.transport.onStatus((info) => {
@@ -67,7 +73,14 @@ export class SessionManager {
       if ((info.status === 'online' || info.status === 'local') && this.room) {
         this._sendHello();
         if (this.engine) {
-          this._send('SYNC_REQ', { lastSeq: this.engine.getState().seq });
+          this._sendPing();
+          this._sendSyncReqThrottled(true);
+          if (this.lastLocalAction && this.lastLocalAction.action.seq > this.peerKnownSeq) {
+            this._send('ACTION', {
+              action: this.lastLocalAction.action,
+              stateHash: this.lastLocalAction.stateHash,
+            });
+          }
         }
       }
       this._notifyLobby();
@@ -157,6 +170,7 @@ export class SessionManager {
       this._notifyBriefingState();
     }
     this._persistMatch();
+    this.lastLocalAction = { action, stateHash: res.stateHash, sentAt: Date.now() };
     this._send('ACTION', { action, stateHash: res.stateHash });
     return res;
   }
@@ -179,6 +193,7 @@ export class SessionManager {
       this._notifyBriefingState();
     }
     this._persistMatch();
+    this.lastLocalAction = { action, stateHash: res.stateHash, sentAt: Date.now() };
     this._send('ACTION', { action, stateHash: res.stateHash });
     return res;
   }
@@ -237,9 +252,17 @@ export class SessionManager {
   /** Handle app returning from background in Telegram WebView. */
   handleResume() {
     if (!this.room) return;
+    this.transport.ensureConnected?.();
     this._sendHello();
     if (this.engine) {
-      this._send('SYNC_REQ', { lastSeq: this.engine.getState().seq });
+      this._sendPing();
+      this._sendSyncReqThrottled(true);
+      if (this.lastLocalAction && this.lastLocalAction.action.seq > this.peerKnownSeq) {
+        this._send('ACTION', {
+          action: this.lastLocalAction.action,
+          stateHash: this.lastLocalAction.stateHash,
+        });
+      }
     }
   }
 
@@ -288,6 +311,12 @@ export class SessionManager {
     this.briefingReady = [false, false];
     this.lastPeerSeen = 0;
     this.disconnectStartedAt = 0;
+    this.peerKnownSeq = 0;
+    this.lastLocalAction = null;
+    this._lastSyncReqAt = 0;
+    this._lastSyncReqKey = '';
+    this._lastSyncSendAt = 0;
+    this._lastSyncSendKey = '';
   }
 
   _startLoops() {
@@ -339,26 +368,41 @@ export class SessionManager {
       if (
         this.localActor !== null &&
         this.engine &&
-        this.engine.getState().phase !== PHASES.HERO_PICK &&
-        this.engine.getState().seq <= 2 &&
+        this.engine.peekState().phase !== PHASES.HERO_PICK &&
+        this.engine.peekState().seq <= 2 &&
         this.briefingReady[this.localActor] &&
         !this.isBriefingBothReady()
       ) {
         this._send('BRIEFING_READY', { actor: this.localActor });
+        return;
+      }
+
+      // Retransmit unacknowledged local ACTION every 1.5s so a dropped MQTT QoS-0 frame never stalls a turn
+      if (
+        this.localActor !== null &&
+        this.engine &&
+        this.lastLocalAction &&
+        this.lastLocalAction.action.seq > this.peerKnownSeq &&
+        this.engine.peekState().phase !== PHASES.HERO_PICK
+      ) {
+        this._send('ACTION', {
+          action: this.lastLocalAction.action,
+          stateHash: this.lastLocalAction.stateHash,
+        });
       }
     }, 1500);
 
     this.heartbeatTimer = setInterval(() => {
       if (!this.room || !this.engine) return;
-      this._send('PING', { seq: this.engine.getState().seq });
+      this._sendPing();
 
       if (
         this.localActor !== null &&
         this.lastPeerSeen > 0 &&
-        this.engine.getState().phase !== PHASES.MATCH_END
+        this.engine.peekState().phase !== PHASES.MATCH_END
       ) {
         const silentMs = Date.now() - this.lastPeerSeen;
-        if (silentMs >= 15000) {
+        if (silentMs >= 16000) {
           if (!this.disconnectStartedAt) this.disconnectStartedAt = Date.now();
           const elapsed = Math.floor((Date.now() - this.disconnectStartedAt) / 1000);
           const remaining = Math.max(0, 45 - elapsed);
@@ -381,7 +425,7 @@ export class SessionManager {
           });
         }
       }
-    }, 5000);
+    }, 3500);
   }
 
   _stopLoops() {
@@ -449,6 +493,8 @@ export class SessionManager {
       await this._handleHeroReveal(payload);
     } else if (kind === 'ACTION') {
       this._handleRemoteAction(payload, senderId);
+    } else if (kind === 'ACTION_ACK') {
+      this._handlePeerStateSignal(payload, senderId);
     } else if (kind === 'BRIEFING_READY') {
       this._handleBriefingReady(payload, senderId);
     } else if (kind === 'PREVIEW_HOLD') {
@@ -458,11 +504,78 @@ export class SessionManager {
     } else if (kind === 'CHAT') {
       this.cb.onChatMessage?.({ sender: payload.sender || 'Соперник', text: payload.text || '' });
     } else if (kind === 'PING') {
-      this._send('PONG', { seq: this.engine ? this.engine.peekState().seq : 0 });
+      this._send('PONG', {
+        seq: this.engine ? this.engine.peekState().seq : 0,
+        stateHash: this.engine ? this.engine.getStateHash() : '',
+      });
+      this._handlePeerStateSignal(payload, senderId);
+    } else if (kind === 'PONG') {
+      this._handlePeerStateSignal(payload, senderId);
     } else if (kind === 'SYNC_REQ') {
       this._handleSyncReq(payload);
     } else if (kind === 'SYNC_STATE') {
       this._handleSyncState(payload, senderId);
+    }
+  }
+
+  _sendPing() {
+    if (!this.engine) return;
+    this._send('PING', {
+      seq: this.engine.peekState().seq,
+      stateHash: this.engine.getStateHash(),
+    });
+  }
+
+  _sendSyncReqThrottled(force = false, key = '') {
+    if (!this.engine) return;
+    const now = Date.now();
+    const sig = key || String(this.engine.peekState().seq);
+    if (!force && sig === this._lastSyncReqKey && now - this._lastSyncReqAt < 1200) return;
+    this._lastSyncReqAt = now;
+    this._lastSyncReqKey = sig;
+    this._send('SYNC_REQ', { lastSeq: this.engine.peekState().seq });
+  }
+
+  _sendSyncStateThrottled(force = false, key = '') {
+    if (!this.engine || this.matchSeed === null) return;
+    const now = Date.now();
+    const sig = key || `${this.engine.peekState().seq}:${this.engine.getStateHash()}`;
+    if (!force && sig === this._lastSyncSendKey && now - this._lastSyncSendAt < 1200) return;
+    this._lastSyncSendAt = now;
+    this._lastSyncSendKey = sig;
+    this._sendSyncState();
+  }
+
+  /**
+   * Reconcile peer's reported (seq, stateHash) from PING, PONG, or ACTION_ACK.
+   * Immediately heals dropped ACTION frames or equal-seq split-brain without waiting for turn timeout!
+   */
+  _handlePeerStateSignal(payload, senderId) {
+    if (!this.engine || !this._isKnownPlayerSender(senderId)) return;
+    const remoteSeq = Number.isInteger(payload.seq) ? payload.seq : -1;
+    if (remoteSeq < 0) return;
+    const localSeq = this.engine.peekState().seq;
+    const localHash = this.engine.getStateHash();
+    const remoteHash = payload.stateHash || '';
+    const sig = `${localSeq}:${remoteSeq}:${localHash}:${remoteHash}`;
+
+    if (remoteSeq > this.peerKnownSeq) {
+      this.peerKnownSeq = remoteSeq;
+    }
+
+    if (remoteSeq > localSeq) {
+      // Peer is ahead (we missed an ACTION) -> request SYNC_STATE immediately
+      this._sendSyncReqThrottled(false, sig);
+    } else if (remoteSeq < localSeq) {
+      // Peer is behind (they missed our ACTION) -> push SYNC_STATE immediately
+      this._sendSyncStateThrottled(false, sig);
+    } else if (remoteHash && remoteHash !== localHash) {
+      // Equal seq but diverging stateHash (e.g. concurrent TIMEOUT_AUTO) -> P1 is canonical tie-breaker
+      if (this.role === 'P1') {
+        this._sendSyncStateThrottled(false, sig);
+      } else {
+        this._sendSyncReqThrottled(false, sig);
+      }
     }
   }
 
@@ -508,6 +621,9 @@ export class SessionManager {
         if (this.engine) this._sendSyncState();
         this._notifyLobby();
       }
+    } else if (this.role === 'P2' && this.engine && this.playersMeta[0]?.id === incomingUser.id) {
+      this.lastPeerSeen = Date.now();
+      this._sendPing();
     }
   }
 
@@ -549,8 +665,10 @@ export class SessionManager {
 
   async _handleSeedCommit(payload) {
     if (this.localActor === null || payload.actor === this.localActor) return;
+    if (this.matchSeed !== null) return;
+    const isNew = this.remoteSeedCommit !== payload.commitHash;
     this.remoteSeedCommit = payload.commitHash;
-    if (this.localSeedCommit) {
+    if (isNew && this.localSeedCommit) {
       this._send('SEED_COMMIT', {
         actor: this.localActor,
         commitHash: this.localSeedCommit.hash,
@@ -745,16 +863,30 @@ export class SessionManager {
     }
 
     const curSeq = this.engine.peekState().seq;
+    if (act.seq > this.peerKnownSeq) {
+      this.peerKnownSeq = act.seq;
+    }
 
-    if (act.seq <= curSeq) return;
+    if (act.seq <= curSeq) {
+      const localHash = this.engine.getStateHash();
+      if (act.seq === curSeq && payload.stateHash && payload.stateHash !== localHash) {
+        // Diverged at same seq -> P1 resolves deterministically
+        if (this.role === 'P1') this._sendSyncStateThrottled();
+        else this._sendSyncReqThrottled();
+      } else {
+        // Duplicate/retransmitted ACTION -> acknowledge so peer stops retransmitting
+        this._send('ACTION_ACK', { seq: curSeq, stateHash: localHash });
+      }
+      return;
+    }
     if (act.seq > curSeq + 1) {
-      this._send('SYNC_REQ', { lastSeq: curSeq });
+      this._sendSyncReqThrottled(true);
       return;
     }
 
     const res = this.engine.applyAction(act);
     if (!res.ok) {
-      this._send('SYNC_REQ', { lastSeq: curSeq });
+      this._sendSyncReqThrottled(true);
       return;
     }
 
@@ -765,9 +897,16 @@ export class SessionManager {
     }
     this._persistMatch();
 
+    // Immediately acknowledge so sender knows our seq caught up
+    this._send('ACTION_ACK', {
+      seq: this.engine.peekState().seq,
+      stateHash: res.stateHash,
+    });
+
     if (payload.stateHash && payload.stateHash !== res.stateHash) {
       console.warn('[Session] stateHash mismatch -> requesting SYNC_STATE');
-      this._send('SYNC_REQ', { lastSeq: 0 });
+      if (this.role === 'P1') this._sendSyncStateThrottled(true);
+      else this._sendSyncReqThrottled(true);
     }
   }
 
@@ -830,9 +969,15 @@ export class SessionManager {
       }
     }
 
+    if (incomingSeq > this.peerKnownSeq) {
+      this.peerKnownSeq = incomingSeq;
+    }
+
     if (this.engine && incomingSeq < currentSeq) {
       if (briefingChanged) this._notifyBriefingState();
-      return; // Never roll back a newer local state with a stale SYNC_STATE
+      // Never roll back a newer local state; push our fresher state so the lagging peer catches up
+      this._sendSyncStateThrottled();
+      return;
     }
     if (
       this.engine &&
@@ -840,6 +985,16 @@ export class SessionManager {
       payload.stateHash === this.engine.getStateHash()
     ) {
       if (briefingChanged) this._notifyBriefingState();
+      return;
+    }
+    if (
+      this.engine &&
+      incomingSeq === currentSeq &&
+      payload.stateHash !== this.engine.getStateHash() &&
+      this.role === 'P1'
+    ) {
+      // Equal-seq conflict tie-breaker: P1 is authoritative and pushes canonical state back to P2
+      this._sendSyncStateThrottled();
       return;
     }
 
