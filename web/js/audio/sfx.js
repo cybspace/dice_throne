@@ -2,8 +2,10 @@
  * Hybrid Web Audio SFX engine for Dice Throne Lite.
  * - Lazily decodes compact 16-bit mono WAV samples (dice clatter, heavy impact, steel block)
  *   for rich tactile acoustics while seamlessly falling back to procedural Web Audio synthesis.
- * - Handles iOS/Android/Desktop Telegram Mini App gesture unlock, 'interrupted' recovery,
- *   iOS AudioSession ('playback'), and master dynamics limiting.
+ * - NEVER creates or resumes AudioContext before a real user gesture (avoids Chromium/WebView2
+ *   and iOS WKWebView permanently-pending resume() deadlock).
+ * - Calls ctx.resume() synchronously inside user-gesture handlers (required by iOS WebKit),
+ *   recovers from 'suspended' & 'interrupted', sets iOS AudioSession ('playback'), and limits output.
  */
 
 const SAMPLE_URLS = {
@@ -20,18 +22,22 @@ export class SoundEngine {
     this.muted = false;
     this._noiseBuffer = null;
     this._unlocked = false;
-    this._resumePromise = null;
     this.samples = new Map();
     this._samplesLoading = false;
     this._lastDiceSample = 0;
     this._bindLifecycle();
   }
 
-  setMuted(muted) {
+  /**
+   * Toggle mute state. Only attempts gesture unlock when explicitly triggered by a user action.
+   * @param {boolean} muted
+   * @param {{ fromGesture?: boolean }} [opts]
+   */
+  setMuted(muted, { fromGesture = false } = {}) {
     this.muted = Boolean(muted);
     if (this.muted) {
       this.suspend();
-    } else {
+    } else if (fromGesture) {
       this.unlock(true);
     }
   }
@@ -58,18 +64,17 @@ export class SoundEngine {
       }
       this._noiseBuffer = null;
       this._unlocked = false;
-      this._resumePromise = null;
       this.samples.clear();
       this._samplesLoading = false;
 
       try {
         const master = this.ctx.createGain();
-        master.gain.value = 0.9;
+        master.gain.value = 1.0;
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const comp = this.ctx.createDynamicsCompressor();
-          comp.threshold.value = -10;
+          comp.threshold.value = -8;
           comp.knee.value = 12;
-          comp.ratio.value = 6;
+          comp.ratio.value = 5;
           comp.attack.value = 0.003;
           comp.release.value = 0.12;
           master.connect(comp);
@@ -86,7 +91,7 @@ export class SoundEngine {
   }
 
   _playSilentUnlockPulse(ctx) {
-    // iOS WKWebView requires starting a real AudioBufferSourceNode inside touchend/click
+    // iOS WKWebView requires starting a real AudioBufferSourceNode synchronously inside touchend/click
     try {
       const buf = ctx.createBuffer(1, 1, 22050);
       const src = ctx.createBufferSource();
@@ -121,7 +126,7 @@ export class SoundEngine {
     });
   }
 
-  _playSample(ctx, out, key, { gain = 0.85, rateMin = 0.95, rateMax = 1.05, maxDur = 0 } = {}) {
+  _playSample(ctx, out, key, { gain = 0.92, rateMin = 0.95, rateMax = 1.05, maxDur = 0 } = {}) {
     const buf = this.samples.get(key);
     if (!buf) return false;
     const now = ctx.currentTime;
@@ -147,9 +152,15 @@ export class SoundEngine {
     return true;
   }
 
+  /**
+   * Synchronously create/resume AudioContext (MUST be called directly in user gesture stack for iOS).
+   * Never caches a pending resume promise so a blocked non-gesture call can never deadlock later taps.
+   */
   unlock(fromGesture = false) {
     if (this.muted) return null;
+    if (!fromGesture && !this.ctx) return null;
     if (fromGesture) this._configureAudioSession();
+
     const ctx = this._ensureContext();
     if (!ctx) return null;
 
@@ -164,21 +175,22 @@ export class SoundEngine {
       return Promise.resolve();
     }
 
-    // Handle both 'suspended' and iOS WebKit 'interrupted' states
-    if (!this._resumePromise) {
-      this._resumePromise = Promise.resolve()
-        .then(() => ctx.resume())
-        .then(() => {
-          if (this.ctx === ctx && ctx.state === 'running') {
-            this._unlocked = true;
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          this._resumePromise = null;
-        });
+    // Call ctx.resume() synchronously (NOT via Promise.resolve().then()) to preserve WebKit user gesture
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.then === 'function') {
+        return p
+          .then(() => {
+            if (this.ctx === ctx && ctx.state === 'running') {
+              this._unlocked = true;
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore resume errors
     }
-    return this._resumePromise;
+    return null;
   }
 
   suspend() {
@@ -193,7 +205,7 @@ export class SoundEngine {
         this.unlock(true);
       }
     };
-    // Capture-phase listeners across pointer/touch/click/key guarantee unlock in iOS WKWebView & TMA Desktop
+    // Capture-phase listeners across pointer/touch/click/key guarantee synchronous unlock in iOS WKWebView & TMA
     const gestureOpts = { capture: true, passive: true };
     window.addEventListener('pointerdown', onGesture, gestureOpts);
     window.addEventListener('touchstart', onGesture, gestureOpts);
@@ -223,7 +235,10 @@ export class SoundEngine {
 
   _withContext(fn) {
     if (this.muted) return;
-    const ctx = this._ensureContext();
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.unlock(true);
+    }
+    const ctx = this.ctx;
     if (!ctx) return;
 
     const run = (activeCtx) => {
@@ -239,13 +254,13 @@ export class SoundEngine {
       return;
     }
 
-    // Resume asynchronously and play if ready within 350ms (prevents dropping first click / post-resume SFX)
+    // Resume synchronously and play once running within 450ms (prevents dropping first click / post-resume SFX)
     const requestedAt = Date.now();
-    const p = this.unlock(false);
+    const p = this.unlock(true);
     if (p && typeof p.then === 'function') {
       p.then(() => {
         if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-        if (Date.now() - requestedAt > 350) return;
+        if (Date.now() - requestedAt > 450) return;
         run(this.ctx);
       }).catch(() => {});
     }
@@ -275,7 +290,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(680, now);
       osc.frequency.exponentialRampToValueAtTime(290, now + 0.032);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.18, now);
+      g.gain.setValueAtTime(0.22, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
       osc.connect(g);
       g.connect(out);
@@ -288,11 +303,10 @@ export class SoundEngine {
   playDiceRoll(count = 5) {
     this._withContext((ctx, out) => {
       const n = Math.max(1, Math.min(5, count));
-      // Alternate between two clatter samples so consecutive rolls sound organic
       this._lastDiceSample = this._lastDiceSample === 1 ? 2 : 1;
       const key = this._lastDiceSample === 1 ? 'dice1' : 'dice2';
       const usedSample = this._playSample(ctx, out, key, {
-        gain: n <= 2 ? 0.72 : 0.88,
+        gain: n <= 2 ? 0.78 : 0.94,
         rateMin: n <= 2 ? 1.06 : 0.94,
         rateMax: n <= 2 ? 1.16 : 1.06,
         maxDur: n === 1 ? 0.16 : n === 2 ? 0.24 : 0,
@@ -311,7 +325,7 @@ export class SoundEngine {
           filter.frequency.value = 1150 + Math.random() * 950;
           filter.Q.value = 1.4;
           const gain = ctx.createGain();
-          gain.gain.setValueAtTime(0.55, t);
+          gain.gain.setValueAtTime(0.58, t);
           gain.gain.exponentialRampToValueAtTime(0.002, t + 0.062);
           src.connect(filter);
           filter.connect(gain);
@@ -323,7 +337,7 @@ export class SoundEngine {
         osc.frequency.setValueAtTime(520 + Math.random() * 340, t);
         osc.frequency.exponentialRampToValueAtTime(185, t + 0.042);
         const og = ctx.createGain();
-        og.gain.setValueAtTime(0.32, t);
+        og.gain.setValueAtTime(0.35, t);
         og.gain.exponentialRampToValueAtTime(0.002, t + 0.046);
         osc.connect(og);
         og.connect(out);
@@ -345,7 +359,7 @@ export class SoundEngine {
         osc.frequency.setValueAtTime(f, t);
         osc.frequency.exponentialRampToValueAtTime(f * (locked ? 0.86 : 0.72), t + 0.095);
         const g = ctx.createGain();
-        g.gain.setValueAtTime(locked ? 0.24 : 0.18, t);
+        g.gain.setValueAtTime(locked ? 0.26 : 0.2, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.105);
         osc.connect(g);
         g.connect(out);
@@ -358,7 +372,7 @@ export class SoundEngine {
   playHit(heavy = false) {
     this._withContext((ctx, out) => {
       const usedSample = this._playSample(ctx, out, 'hitHeavy', {
-        gain: heavy ? 0.88 : 0.64,
+        gain: heavy ? 0.94 : 0.72,
         rateMin: heavy ? 0.92 : 1.18,
         rateMax: heavy ? 1.04 : 1.32,
         maxDur: heavy ? 0 : 0.22,
@@ -372,7 +386,7 @@ export class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(heavy ? 58 : 74, now + (heavy ? 0.28 : 0.17));
 
       const g = ctx.createGain();
-      g.gain.setValueAtTime(heavy ? 0.52 : 0.4, now);
+      g.gain.setValueAtTime(heavy ? 0.55 : 0.44, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.3 : 0.19));
 
       osc.connect(g);
@@ -388,7 +402,7 @@ export class SoundEngine {
         filter.type = 'lowpass';
         filter.frequency.value = heavy ? 1600 : 1200;
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(heavy ? 0.42 : 0.28, now);
+        ng.gain.setValueAtTime(heavy ? 0.45 : 0.3, now);
         ng.gain.exponentialRampToValueAtTime(0.002, now + 0.062);
         src.connect(filter);
         filter.connect(ng);
@@ -411,7 +425,7 @@ export class SoundEngine {
         filter.type = 'lowpass';
         filter.frequency.setValueAtTime(1850, t);
         const g = ctx.createGain();
-        g.gain.setValueAtTime(0.22, t);
+        g.gain.setValueAtTime(0.24, t);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
         osc.connect(filter);
         filter.connect(g);
@@ -425,7 +439,7 @@ export class SoundEngine {
   playBlock() {
     this._withContext((ctx, out) => {
       const usedSample = this._playSample(ctx, out, 'block', {
-        gain: 0.78,
+        gain: 0.85,
         rateMin: 0.94,
         rateMax: 1.07,
       });
@@ -438,7 +452,7 @@ export class SoundEngine {
         osc.frequency.setValueAtTime(freq, now);
         osc.frequency.exponentialRampToValueAtTime(freq * 0.68, now + 0.13);
         const g = ctx.createGain();
-        g.gain.setValueAtTime(idx === 2 ? 0.16 : 0.2, now);
+        g.gain.setValueAtTime(idx === 2 ? 0.18 : 0.22, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
         osc.connect(g);
         g.connect(out);
@@ -457,7 +471,7 @@ export class SoundEngine {
         const t = now + i * 0.052;
         osc.frequency.setValueAtTime(freq, t);
         const g = ctx.createGain();
-        g.gain.setValueAtTime(0.24, t);
+        g.gain.setValueAtTime(0.26, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
         osc.connect(g);
         g.connect(out);
@@ -475,7 +489,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(1020, now);
       osc.frequency.exponentialRampToValueAtTime(760, now + 0.036);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.18, now);
+      g.gain.setValueAtTime(0.2, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
       osc.connect(g);
       g.connect(out);
@@ -494,7 +508,7 @@ export class SoundEngine {
         const t = now + i * 0.11;
         osc.frequency.setValueAtTime(freq, t);
         const g = ctx.createGain();
-        g.gain.setValueAtTime(0.28, t);
+        g.gain.setValueAtTime(0.3, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
         osc.connect(g);
         g.connect(out);

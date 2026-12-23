@@ -7,6 +7,7 @@
 import { HERO_LIST, getHeroById } from './data/heroes.js';
 import { getPresetById } from './data/presets.js';
 import { getCardById } from './data/cards.js';
+import { pickArenaForSeed } from './data/arenas.js';
 import { AssetStore, svgIcon } from './assets/asset-store.js';
 import { ACTION_TYPES, PHASES, createAction, getExpectedActor } from './engine/actions.js';
 import { evaluateSkills } from './engine/combo-matcher.js';
@@ -27,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.0';
+const APP_VERSION = 'v0.7.1';
 
 class DiceThroneApp {
   constructor() {
@@ -36,7 +37,7 @@ class DiceThroneApp {
     this.meta = this.saveStore.loadMeta();
     this.tg = new TelegramBridge();
     this.sfx = new SoundEngine();
-    this.sfx.setMuted(this.meta.muted);
+    this.sfx.setMuted(this.meta.muted, { fromGesture: false });
 
     this.fx = new ParticleFX(document.getElementById('fx-canvas'));
     this.inspector = new CardInspector();
@@ -411,7 +412,7 @@ class DiceThroneApp {
 
     this.els.btnMenuSound.addEventListener('click', () => {
       this.meta.muted = !this.meta.muted;
-      this.sfx.setMuted(this.meta.muted);
+      this.sfx.setMuted(this.meta.muted, { fromGesture: true });
       if (!this.meta.muted) this.sfx.playClick();
       this.saveStore.saveMeta(this.meta);
       this._updateSoundMenuBtn();
@@ -678,7 +679,23 @@ class DiceThroneApp {
   _startLocalMatch(p0Hero, p1Hero, names) {
     this.playerNames = names;
     this.unreadChat = 0;
-    const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+    let lastArenaId = null;
+    try {
+      lastArenaId = sessionStorage.getItem('dtl_last_arena') || null;
+    } catch {
+      // ignore
+    }
+    let seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (!lastArenaId || pickArenaForSeed(seed).id !== lastArenaId) break;
+      seed = ((seed + 0x9e3779b9) ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+    }
+    const chosenArena = pickArenaForSeed(seed);
+    try {
+      sessionStorage.setItem('dtl_last_arena', chosenArena.id);
+    } catch {
+      // ignore
+    }
     const engine = new GameEngine({
       matchSeed: seed,
       presetId: this.selectedPresetId,

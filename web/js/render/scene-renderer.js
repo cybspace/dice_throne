@@ -298,6 +298,7 @@ export class SceneRenderer {
     const arenaDef = pickArenaForSeed(state.matchSeed);
     if (this.els.diceStage && this.els.diceStage.dataset.arena !== arenaDef.id) {
       this.els.diceStage.dataset.arena = arenaDef.id;
+      this.els.diceStage.style.backgroundImage = `url('${arenaDef.bgPath}')`;
     }
 
     this.els.roundLabel.textContent = `РАУНД ${state.roundNumber || 1}`;
