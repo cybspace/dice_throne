@@ -325,14 +325,13 @@ export class GameEngine {
       player.cp = Math.min(player.maxCp, player.cp + 1);
     }
 
-    // Upkeep DoT 1: Bleed (2 dmg per stack, lasts 1 turn and expires after ticking)
+    // Upkeep DoT 1: Bleed (1 dmg per stack, persistent — never decays on its own)
     if (player.statuses.bleed > 0) {
       const hpBefore = player.hp;
       const statusesBefore = { ...player.statuses };
-      const dmg = player.statuses.bleed * 2;
+      const dmg = player.statuses.bleed;
       player.hp = Math.max(0, player.hp - dmg);
       this.state.players[1 - pIdx].stats.damageDealt += dmg;
-      delete player.statuses.bleed;
       this._pushLog(`${hero.name} теряет ${dmg} HP от Кровотечения.`, 'debuff');
       this._emit('UPKEEP_DOT', {
         actor: pIdx,

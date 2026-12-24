@@ -92,7 +92,8 @@ export const HEROES = {
         shortReq: '2 Меча + 2 Яр.',
         shortEffect: '5 ур. + Кров.',
         icon: 'skill-dagger',
-        description: 'Наносит 5 урона и накладывает Кровотечение (2 неблок. урона в начале следующего хода, 1 ход).',
+        description:
+          'Наносит 5 урона и накладывает неснимаемое Кровотечение (1 неблок. урон за стак в начале хода, до 3 стаков).',
         kind: 'attack',
         unblockable: false,
         ultimate: false,

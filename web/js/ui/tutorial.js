@@ -409,11 +409,7 @@ export class InteractiveTutorial {
         <div class="tut-status-cards">
           ${list
             .map((st) => {
-              const stackText = st.stackable
-                ? `до ${st.maxStacks} ст.`
-                : st.id === 'bleed'
-                  ? '1 ход'
-                  : '1 стак';
+              const stackText = st.stackable ? `до ${st.maxStacks} ст.` : '1 стак';
               const kindLabel = st.kind === 'debuff' ? 'Дебафф' : 'Бафф';
               return `
                 <div class="tut-status-card ${st.kind}">
