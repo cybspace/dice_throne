@@ -68,6 +68,7 @@ export class CardInspector {
     this.titleEl.innerHTML = `${svgIcon(def.icon)}<span>${def.name}</span>`;
     this.bodyEl.innerHTML = `
       <p style="margin:0"><strong>Тип:</strong> ${def.kind === 'debuff' ? 'Ослабление' : 'Усиление'}${def.stackable ? ` (до ${def.maxStacks} стаков)` : ' (не суммируется)'}</p>
+      ${def.source ? `<p style="margin:0;color:var(--gold-bright)"><strong>Накладывает:</strong> ${escapeHtml(def.source)}</p>` : ''}
       <p style="margin:0;color:var(--ink-primary)">${def.description}</p>
     `;
     this.backdrop.classList.add('open');

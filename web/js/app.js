@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.8';
+const APP_VERSION = 'v0.7.9';
 
 class DiceThroneApp {
   constructor() {
@@ -1091,7 +1091,7 @@ class DiceThroneApp {
         ? `НАЧАЛО ХОДА • ОЖОГ -${dot.damage} HP`
         : dot.status === 'poison'
           ? `НАЧАЛО ХОДА • ЯД -${dot.damage} HP`
-          : `НАЧАЛО ХОДА • КРОВОТЕЧЕНИЕ -${dot.damage} HP${dot.cleansed ? ` (СНЯТО)` : ''}`;
+          : `НАЧАЛО ХОДА • КРОВОТЕЧЕНИЕ -${dot.damage} HP`;
 
     this.visualStateOverride = {
       actor: dot.actor,

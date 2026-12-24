@@ -80,11 +80,15 @@ function contextualSkillScore(state, actor, evalItem) {
     const id = effect.targetStatus.id;
     const stacks = effect.targetStatus.stacks || 1;
     const cur = opp.statuses[id] || 0;
-    const maxSt = id === 'poison' ? 3 : 2;
+    const maxSt = id === 'poison' ? 3 : id === 'bleed' ? 1 : 2;
     const room = Math.max(0, maxSt - cur);
     const added = Math.min(stacks, room);
-    const perStack = id === 'poison' ? 2.8 : 3.2;
-    score += added > 0 ? added * perStack : 0.4;
+    const perStack = id === 'bleed' ? 2.1 : id === 'poison' ? 2.8 : 3.2;
+    const statusFactor =
+      skill.kind === 'attack' && (effect.damage || 0) > 0 && opp.statuses.evasive > 0 && !skill.ultimate
+        ? 0.67
+        : 1;
+    score += (added > 0 ? added * perStack : 0.4) * statusFactor;
   }
   if (effect.selfStatus) {
     const id = effect.selfStatus.id;

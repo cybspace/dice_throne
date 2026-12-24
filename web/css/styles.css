@@ -2505,7 +2505,7 @@ body {
 
 .tut-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -2516,9 +2516,9 @@ body {
   background: #181311;
   color: var(--ink-secondary);
   font-family: var(--font-ui);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
-  padding: 6px 4px;
+  padding: 6px 2px;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -2875,43 +2875,104 @@ body {
   line-height: 1.35;
 }
 
-.tut-statuses-box {
-  padding: 7px 8px;
-  border-radius: 6px;
-  background: #171311;
-  border: 1px solid #3c3027;
+.tut-status-group {
   display: flex;
   flex-direction: column;
+  gap: 5px;
+}
+
+.tut-status-group-title {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  padding-left: 2px;
+}
+
+.tut-status-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tut-status-card {
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #1b1614;
+  border: 1.5px solid #3c3027;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tut-status-card.debuff {
+  border-color: rgba(224, 62, 75, 0.42);
+}
+
+.tut-status-card.buff {
+  border-color: rgba(199, 154, 78, 0.45);
+}
+
+.tut-status-head {
+  display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.tut-status-row {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.tut-status-btn {
+.tut-status-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #2b211a;
+  border: 1px solid #120d0a;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
-  border-radius: 4px;
-  background: #251e1a;
-  border: 1px solid #493b31;
-  color: var(--ink-primary);
-  font-size: 10.5px;
-  font-weight: 800;
-  cursor: pointer;
+  justify-content: center;
+  font-size: 15px;
+  flex-shrink: 0;
 }
 
-.tut-status-btn.active {
-  border-color: var(--gold-bright);
-  background: #382a1e;
+.tut-status-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--ink-primary);
+}
+
+.tut-status-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.tut-status-pill.debuff {
+  background: rgba(127, 29, 29, 0.55);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.tut-status-pill.buff {
+  background: rgba(66, 48, 29, 0.75);
+  border: 1px solid rgba(199, 154, 78, 0.55);
   color: var(--gold-bright);
 }
 
-.tut-status-desc {
+.tut-status-source {
+  font-size: 10.5px;
+  color: var(--gold-bright);
+  line-height: 1.3;
+}
+
+.tut-status-source strong {
+  color: var(--ink-primary);
+}
+
+.tut-status-text {
   font-size: 11px;
   color: var(--ink-secondary);
   line-height: 1.35;

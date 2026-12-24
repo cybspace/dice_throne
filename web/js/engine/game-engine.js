@@ -325,29 +325,19 @@ export class GameEngine {
       player.cp = Math.min(player.maxCp, player.cp + 1);
     }
 
-    // Upkeep DoT 1: Bleed (2 dmg per stack, roll 5-6 removes 1 stack)
+    // Upkeep DoT 1: Bleed (2 dmg per stack, lasts 1 turn and expires after ticking)
     if (player.statuses.bleed > 0) {
       const hpBefore = player.hp;
       const statusesBefore = { ...player.statuses };
       const dmg = player.statuses.bleed * 2;
       player.hp = Math.max(0, player.hp - dmg);
       this.state.players[1 - pIdx].stats.damageDealt += dmg;
-      const roll = this.rng.nextInt(1, 6);
-      const cleansed = roll >= 5;
-      if (cleansed) {
-        player.statuses.bleed -= 1;
-        if (player.statuses.bleed <= 0) delete player.statuses.bleed;
-      }
-      this._pushLog(
-        `${hero.name} теряет ${dmg} HP от Кровотечения (куб снятия: ${roll}${cleansed ? ' — снято!' : ''}).`,
-        'debuff'
-      );
+      delete player.statuses.bleed;
+      this._pushLog(`${hero.name} теряет ${dmg} HP от Кровотечения.`, 'debuff');
       this._emit('UPKEEP_DOT', {
         actor: pIdx,
         status: 'bleed',
         damage: dmg,
-        roll,
-        cleansed,
         hpBefore,
         hpAfter: player.hp,
         statusesBefore,
@@ -866,7 +856,7 @@ export class GameEngine {
       if (eff.selfStatus && attacker.hp > 0) {
         this._applyStatus(attacker, eff.selfStatus);
       }
-      if (eff.targetStatus && defender.hp > 0) {
+      if (eff.targetStatus && defender.hp > 0 && !summary.evaded) {
         this._applyStatus(defender, eff.targetStatus);
       }
       summary.defenderHpAfter = defender.hp;

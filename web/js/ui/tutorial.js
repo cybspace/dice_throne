@@ -54,7 +54,6 @@ export class InteractiveTutorial {
     this.demoHeld = [false, false, true, true, false];
     this.expandedSkillId = null;
     this.selectedCardId = TACTICAL_CARDS[0].id;
-    this.selectedStatusId = 'bleed';
   }
 
   isOpen() {
@@ -90,7 +89,7 @@ export class InteractiveTutorial {
 
     this._clearTimer();
     this.active = true;
-    this.step = Math.max(0, Math.min(3, initialStep | 0));
+    this.step = Math.max(0, Math.min(4, initialStep | 0));
     this.hero = hero;
     this.allowHeroSwitch = Boolean(allowHeroSwitch);
     this.playerLabel = playerLabel;
@@ -106,7 +105,6 @@ export class InteractiveTutorial {
     this.demoHeld = [true, true, false, false, false];
     this.expandedSkillId = hero.skills[0]?.id || null;
     this.selectedCardId = TACTICAL_CARDS[0].id;
-    this.selectedStatusId = 'bleed';
 
     this._render();
     this.backdrop.classList.add('open');
@@ -180,16 +178,18 @@ export class InteractiveTutorial {
         ? Math.max(0, Math.min(100, (this.remainingSec / this.durationSec) * 100))
         : 100;
     const tabs = [
-      { idx: 0, label: '1. Ход игры' },
-      { idx: 1, label: '2. Скиллы' },
-      { idx: 2, label: '3. Карты CP' },
-      { idx: 3, label: '4. Арена' },
+      { idx: 0, label: 'Ход' },
+      { idx: 1, label: 'Скиллы' },
+      { idx: 2, label: 'Карты CP' },
+      { idx: 3, label: 'Статусы' },
+      { idx: 4, label: 'Арена' },
     ];
 
     let bodyHtml = '';
     if (this.step === 0) bodyHtml = this._renderStepFlow();
     else if (this.step === 1) bodyHtml = this._renderStepSkills();
     else if (this.step === 2) bodyHtml = this._renderStepCards();
+    else if (this.step === 3) bodyHtml = this._renderStepStatuses();
     else bodyHtml = this._renderStepControls();
 
     const isLast = this.step === tabs.length - 1;
@@ -390,25 +390,58 @@ export class InteractiveTutorial {
       `;
     }).join('');
 
-    const statuses = Object.values(STATUSES);
-    const activeStatus = STATUSES[this.selectedStatusId] || statuses[0];
-    const statusPills = statuses
-      .map(
-        (st) =>
-          `<button type="button" class="tut-status-btn ${st.id} ${activeStatus.id === st.id ? 'active' : ''}" data-tut-status="${st.id}">${svgIcon(st.icon)}<span>${escapeHtml(st.name)}</span></button>`
-      )
-      .join('');
-
     return `
       <div class="tut-section-lead">
         В начале каждого хода вы получаете <strong>+1 CP</strong> (макс. 5). Каждая карта имеет <strong>конечный запас зарядов</strong> на дуэль — тратьте их с умом!
       </div>
       <div class="tut-cards-list">${cardsHtml}</div>
-      <div class="tut-statuses-box">
-        <div class="tut-hint-line">Статусы боя (нажмите для пояснения):</div>
-        <div class="tut-status-row">${statusPills}</div>
-        <div class="tut-status-desc"><strong>${escapeHtml(activeStatus.name)}:</strong> ${escapeHtml(activeStatus.description)}</div>
+    `;
+  }
+
+  _renderStepStatuses() {
+    const all = Object.values(STATUSES);
+    const debuffs = all.filter((s) => s.kind === 'debuff');
+    const buffs = all.filter((s) => s.kind === 'buff');
+
+    const renderGroup = (title, list) => `
+      <div class="tut-status-group">
+        <div class="tut-status-group-title">${title}</div>
+        <div class="tut-status-cards">
+          ${list
+            .map((st) => {
+              const stackText = st.stackable
+                ? `до ${st.maxStacks} ст.`
+                : st.id === 'bleed'
+                  ? '1 ход'
+                  : '1 стак';
+              const kindLabel = st.kind === 'debuff' ? 'Дебафф' : 'Бафф';
+              return `
+                <div class="tut-status-card ${st.kind}">
+                  <div class="tut-status-head">
+                    <span class="tut-status-ico ${st.id}">${svgIcon(st.icon)}</span>
+                    <strong class="tut-status-name">${escapeHtml(st.name)}</strong>
+                    <span class="tut-status-pill ${st.kind}">${kindLabel} · ${stackText}</span>
+                  </div>
+                  ${
+                    st.source
+                      ? `<div class="tut-status-source"><strong>Накладывает:</strong> ${escapeHtml(st.source)}</div>`
+                      : ''
+                  }
+                  <div class="tut-status-text">${escapeHtml(st.description)}</div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
       </div>
+    `;
+
+    return `
+      <div class="tut-section-lead">
+        Все <strong>7 статусов</strong> боя: ослабления (дебаффы) наносят урон в начале хода цели, усиления (баффы) усиливают атаку или защиту.
+      </div>
+      ${renderGroup('Ослабления (Дебаффы)', debuffs)}
+      ${renderGroup('Усиления (Баффы)', buffs)}
     `;
   }
 
@@ -456,7 +489,7 @@ export class InteractiveTutorial {
       }
     });
     this.cardEl.querySelector('[data-tut-next]')?.addEventListener('click', () => {
-      if (this.step < 3) {
+      if (this.step < 4) {
         this.onClick?.();
         this.step += 1;
         this._render();
@@ -509,14 +542,6 @@ export class InteractiveTutorial {
       btn.addEventListener('click', () => {
         this.onClick?.();
         this.selectedCardId = btn.dataset.tutCard;
-        this._render();
-      });
-    });
-
-    this.cardEl.querySelectorAll('[data-tut-status]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.onClick?.();
-        this.selectedStatusId = btn.dataset.tutStatus;
         this._render();
       });
     });
