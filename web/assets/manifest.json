@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "appVersion": "v0.7.9",
+  "version": 3,
+  "appVersion": "v0.7.10",
   "budgetKb": 1024,
   "preload": [
     {
@@ -51,29 +51,292 @@
   ],
   "lazy": [
     {
-      "id": "sfx-dice-1",
+      "id": "sfx-card-fate",
       "type": "audio",
-      "path": "./assets/audio/dice_roll_1.wav"
+      "path": "./assets/audio/card_fate.mp3"
     },
     {
-      "id": "sfx-dice-2",
+      "id": "sfx-dice-chain-lock",
       "type": "audio",
-      "path": "./assets/audio/dice_roll_2.wav"
+      "path": "./assets/audio/dice_chain_lock.mp3"
     },
     {
-      "id": "sfx-hit-heavy",
+      "id": "sfx-dice-chain-unlock",
       "type": "audio",
-      "path": "./assets/audio/hit_heavy.wav"
+      "path": "./assets/audio/dice_chain_unlock.mp3"
     },
     {
-      "id": "sfx-shield-block",
+      "id": "sfx-dice-roll-full-1",
       "type": "audio",
-      "path": "./assets/audio/shield_block.wav"
+      "path": "./assets/audio/dice_roll_full_1.mp3"
+    },
+    {
+      "id": "sfx-dice-roll-full-2",
+      "type": "audio",
+      "path": "./assets/audio/dice_roll_full_2.mp3"
+    },
+    {
+      "id": "sfx-dice-roll-full-3",
+      "type": "audio",
+      "path": "./assets/audio/dice_roll_full_3.mp3"
+    },
+    {
+      "id": "sfx-dice-roll-single-1",
+      "type": "audio",
+      "path": "./assets/audio/dice_roll_single_1.mp3"
+    },
+    {
+      "id": "sfx-dice-roll-single-2",
+      "type": "audio",
+      "path": "./assets/audio/dice_roll_single_2.mp3"
+    },
+    {
+      "id": "sfx-dot-bleed",
+      "type": "audio",
+      "path": "./assets/audio/dot_bleed.mp3"
+    },
+    {
+      "id": "sfx-dot-burn",
+      "type": "audio",
+      "path": "./assets/audio/dot_burn.mp3"
+    },
+    {
+      "id": "sfx-dot-poison",
+      "type": "audio",
+      "path": "./assets/audio/dot_poison.mp3"
+    },
+    {
+      "id": "sfx-evade-dodge",
+      "type": "audio",
+      "path": "./assets/audio/evade_dodge.mp3"
+    },
+    {
+      "id": "sfx-hurt-berserker-heavy",
+      "type": "audio",
+      "path": "./assets/audio/hurt_berserker_heavy.mp3"
+    },
+    {
+      "id": "sfx-hurt-berserker-ko",
+      "type": "audio",
+      "path": "./assets/audio/hurt_berserker_ko.mp3"
+    },
+    {
+      "id": "sfx-hurt-berserker-light",
+      "type": "audio",
+      "path": "./assets/audio/hurt_berserker_light.mp3"
+    },
+    {
+      "id": "sfx-hurt-paladin-heavy",
+      "type": "audio",
+      "path": "./assets/audio/hurt_paladin_heavy.mp3"
+    },
+    {
+      "id": "sfx-hurt-paladin-ko",
+      "type": "audio",
+      "path": "./assets/audio/hurt_paladin_ko.mp3"
+    },
+    {
+      "id": "sfx-hurt-paladin-light",
+      "type": "audio",
+      "path": "./assets/audio/hurt_paladin_light.mp3"
+    },
+    {
+      "id": "sfx-hurt-pyromancer-heavy",
+      "type": "audio",
+      "path": "./assets/audio/hurt_pyromancer_heavy.mp3"
+    },
+    {
+      "id": "sfx-hurt-pyromancer-ko",
+      "type": "audio",
+      "path": "./assets/audio/hurt_pyromancer_ko.mp3"
+    },
+    {
+      "id": "sfx-hurt-pyromancer-light",
+      "type": "audio",
+      "path": "./assets/audio/hurt_pyromancer_light.mp3"
+    },
+    {
+      "id": "sfx-hurt-shadow-heavy",
+      "type": "audio",
+      "path": "./assets/audio/hurt_shadow_heavy.mp3"
+    },
+    {
+      "id": "sfx-hurt-shadow-ko",
+      "type": "audio",
+      "path": "./assets/audio/hurt_shadow_ko.mp3"
+    },
+    {
+      "id": "sfx-hurt-shadow-light",
+      "type": "audio",
+      "path": "./assets/audio/hurt_shadow_light.mp3"
+    },
+    {
+      "id": "sfx-match-defeat",
+      "type": "audio",
+      "path": "./assets/audio/match_defeat.mp3"
+    },
+    {
+      "id": "sfx-match-victory",
+      "type": "audio",
+      "path": "./assets/audio/match_victory.mp3"
+    },
+    {
+      "id": "sfx-shield-block-1",
+      "type": "audio",
+      "path": "./assets/audio/shield_block_1.mp3"
+    },
+    {
+      "id": "sfx-shield-block-2",
+      "type": "audio",
+      "path": "./assets/audio/shield_block_2.mp3"
+    },
+    {
+      "id": "sfx-skill-berserker-berserk-fury",
+      "type": "audio",
+      "path": "./assets/audio/skill_berserker_berserk_fury.mp3"
+    },
+    {
+      "id": "sfx-skill-berserker-bloodlet",
+      "type": "audio",
+      "path": "./assets/audio/skill_berserker_bloodlet.mp3"
+    },
+    {
+      "id": "sfx-skill-berserker-shieldbreaker",
+      "type": "audio",
+      "path": "./assets/audio/skill_berserker_shieldbreaker.mp3"
+    },
+    {
+      "id": "sfx-skill-berserker-sword-strike",
+      "type": "audio",
+      "path": "./assets/audio/skill_berserker_sword_strike.mp3"
+    },
+    {
+      "id": "sfx-skill-berserker-titan-wrath",
+      "type": "audio",
+      "path": "./assets/audio/skill_berserker_titan_wrath.mp3"
+    },
+    {
+      "id": "sfx-skill-berserker-warcry",
+      "type": "audio",
+      "path": "./assets/audio/skill_berserker_warcry.mp3"
+    },
+    {
+      "id": "sfx-skill-paladin-heaven-wrath",
+      "type": "audio",
+      "path": "./assets/audio/skill_paladin_heaven_wrath.mp3"
+    },
+    {
+      "id": "sfx-skill-paladin-iron-prayer",
+      "type": "audio",
+      "path": "./assets/audio/skill_paladin_iron_prayer.mp3"
+    },
+    {
+      "id": "sfx-skill-paladin-judgment",
+      "type": "audio",
+      "path": "./assets/audio/skill_paladin_judgment.mp3"
+    },
+    {
+      "id": "sfx-skill-paladin-radiant-blade",
+      "type": "audio",
+      "path": "./assets/audio/skill_paladin_radiant_blade.mp3"
+    },
+    {
+      "id": "sfx-skill-paladin-righteous-strike",
+      "type": "audio",
+      "path": "./assets/audio/skill_paladin_righteous_strike.mp3"
+    },
+    {
+      "id": "sfx-skill-paladin-shield-bash",
+      "type": "audio",
+      "path": "./assets/audio/skill_paladin_shield_bash.mp3"
+    },
+    {
+      "id": "sfx-skill-pyromancer-fire-bolt",
+      "type": "audio",
+      "path": "./assets/audio/skill_pyromancer_fire_bolt.mp3"
+    },
+    {
+      "id": "sfx-skill-pyromancer-incinerate",
+      "type": "audio",
+      "path": "./assets/audio/skill_pyromancer_incinerate.mp3"
+    },
+    {
+      "id": "sfx-skill-pyromancer-kindle",
+      "type": "audio",
+      "path": "./assets/audio/skill_pyromancer_kindle.mp3"
+    },
+    {
+      "id": "sfx-skill-pyromancer-lava-surge",
+      "type": "audio",
+      "path": "./assets/audio/skill_pyromancer_lava_surge.mp3"
+    },
+    {
+      "id": "sfx-skill-pyromancer-meteor-drop",
+      "type": "audio",
+      "path": "./assets/audio/skill_pyromancer_meteor_drop.mp3"
+    },
+    {
+      "id": "sfx-skill-pyromancer-supernova",
+      "type": "audio",
+      "path": "./assets/audio/skill_pyromancer_supernova.mp3"
+    },
+    {
+      "id": "sfx-skill-shadow-blade-dance",
+      "type": "audio",
+      "path": "./assets/audio/skill_shadow_blade_dance.mp3"
+    },
+    {
+      "id": "sfx-skill-shadow-lethal-toxin",
+      "type": "audio",
+      "path": "./assets/audio/skill_shadow_lethal_toxin.mp3"
+    },
+    {
+      "id": "sfx-skill-shadow-shadow-stab",
+      "type": "audio",
+      "path": "./assets/audio/skill_shadow_shadow_stab.mp3"
+    },
+    {
+      "id": "sfx-skill-shadow-shadow-verdict",
+      "type": "audio",
+      "path": "./assets/audio/skill_shadow_shadow_verdict.mp3"
+    },
+    {
+      "id": "sfx-skill-shadow-smoke-veil",
+      "type": "audio",
+      "path": "./assets/audio/skill_shadow_smoke_veil.mp3"
+    },
+    {
+      "id": "sfx-skill-shadow-venom-lunge",
+      "type": "audio",
+      "path": "./assets/audio/skill_shadow_venom_lunge.mp3"
+    },
+    {
+      "id": "sfx-timer-tick",
+      "type": "audio",
+      "path": "./assets/audio/timer_tick.mp3"
     },
     {
       "id": "sfx-ui-pluck",
       "type": "audio",
       "path": "./assets/audio/ui_pluck.mp3"
+    }
+  ],
+  "streamBudgetKb": 960,
+  "stream": [
+    {
+      "id": "bgm-crypt-cathedral",
+      "type": "audio",
+      "path": "./assets/audio/bgm_crypt_cathedral.mp3"
+    },
+    {
+      "id": "bgm-forge-embers",
+      "type": "audio",
+      "path": "./assets/audio/bgm_forge_embers.mp3"
+    },
+    {
+      "id": "bgm-tavern-hearth",
+      "type": "audio",
+      "path": "./assets/audio/bgm_tavern_hearth.mp3"
     }
   ]
 }

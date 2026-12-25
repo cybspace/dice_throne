@@ -28,7 +28,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.9';
+const APP_VERSION = 'v0.7.10';
 
 class DiceThroneApp {
   constructor() {
@@ -629,6 +629,9 @@ class DiceThroneApp {
     Object.entries(this.screens).forEach(([k, el]) => {
       el.classList.toggle('active', k === name);
     });
+    if (name !== 'arena') {
+      this.sfx.setAmbient('tavern');
+    }
     if (name === 'home' && this.chatInstance) {
       this._renderChatTables(this.chatLobby.getTables(), this.chatLobby.status);
       this.chatLobby.start(this.chatInstance);
@@ -1103,7 +1106,13 @@ class DiceThroneApp {
 
     this.fx.burst(targetX, 0.14, color, 22);
     this.fx.floatText(targetX, 0.16, label, color, false);
-    this.sfx.playHit(false);
+    this.sfx.playDot(dot.status);
+    if (dot.damage > 0 && this.engine) {
+      const targetHeroId = this.engine.peekState()?.players?.[dot.actor]?.heroId;
+      if (targetHeroId) {
+        this.sfx.playHurt(targetHeroId, dot.hpAfter <= 0 ? 'ko' : 'light', 120);
+      }
+    }
     this.tg.haptic('light');
 
     if (this.dotQueue.length > 0) {
@@ -1582,10 +1591,15 @@ class DiceThroneApp {
     if (payload.evaded) {
       this.fx.playSpellAnimation('evade', { fromY: 0.16, toY: 0.16 });
       this.fx.floatText(defX, 0.16, 'УКЛОНЕНИЕ!', '#c084fc', false);
-      this.sfx.playFate();
+      this.sfx.playEvade();
     } else {
+      const defHeroId = state.players[payload.defender].heroId;
+      const atkHeroId = state.players[payload.attacker].heroId;
       if (payload.evadeRoll != null && payload.unblockable) {
         this.fx.floatText(defX, 0.22, `УКЛ. × (${payload.evadeRoll})`, '#c4b5fd', false);
+      }
+      if (atkHeroId && payload.skillId) {
+        this.sfx.playSkill(atkHeroId, payload.skillId, Boolean(payload.ultimate));
       }
       if (payload.finalDamage > 0) {
         const isBig = payload.ultimate || payload.finalDamage >= 8;
@@ -1596,12 +1610,14 @@ class DiceThroneApp {
           payload.ultimate ? '#ff7a84' : '#f4d282',
           isBig
         );
+        const defHpAfter = state.players[payload.defender].hp;
+        const defSev =
+          defHpAfter <= 0 ? 'ko' : payload.ultimate || payload.finalDamage >= 7 ? 'heavy' : 'light';
+        this.sfx.playHurt(defHeroId, defSev, 180);
         if (isBig) {
           this.fx.shake(this.screens.arena);
-          this.sfx.playUltimate();
           this.tg.haptic('heavy');
         } else {
-          this.sfx.playHit(false);
           this.tg.haptic('medium');
         }
       } else if (payload.blocked > 0 || payload.armorMitigated > 0) {
@@ -1612,6 +1628,15 @@ class DiceThroneApp {
 
     if (payload.counterDamage > 0) {
       this.fx.floatText(atkX, 0.16, `-${payload.counterDamage} ОТВ.`, '#fb923c', false);
+      const atkHeroId = state.players[payload.attacker].heroId;
+      const atkHpAfter = state.players[payload.attacker].hp;
+      if (atkHeroId) {
+        this.sfx.playHurt(
+          atkHeroId,
+          atkHpAfter <= 0 ? 'ko' : payload.counterDamage >= 7 ? 'heavy' : 'light',
+          360
+        );
+      }
     }
     if (payload.attackerHeal > 0) {
       this.fx.burst(atkX, 0.14, '#2fd67c', 16);
@@ -1852,6 +1877,11 @@ class DiceThroneApp {
     if (!this.engine) return;
     const state = this.engine.getState();
     const perspective = this._currentPerspective(state);
+
+    const activeArena = pickArenaForSeed(state.matchSeed);
+    this.sfx.setAmbient(activeArena.id);
+    const activeHeroIds = [state.players[0]?.heroId, state.players[1]?.heroId].filter(Boolean);
+    if (activeHeroIds.length) this.sfx.preloadHeroes(activeHeroIds);
 
     this.renderer.render({
       state,

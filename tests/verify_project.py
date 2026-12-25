@@ -201,6 +201,20 @@ def check_asset_manifest() -> None:
             f"Total asset budget exceeded: {(preload_bytes + lazy_bytes) / 1024:.1f} KB > {budget_kb} KB"
         )
 
+    stream_budget_kb = data.get("streamBudgetKb", 960)
+    stream_bytes = 0
+    for item in data.get("stream", []):
+        rel = item.get("path", "").lstrip("./")
+        p = WEB / rel
+        if not p.is_file() or p.stat().st_size == 0:
+            fail(f"Asset manifest stream entry missing/empty: {rel}")
+        else:
+            stream_bytes += p.stat().st_size
+    if stream_bytes > stream_budget_kb * 1024:
+        fail(
+            f"Stream asset budget exceeded: {stream_bytes / 1024:.1f} KB > {stream_budget_kb} KB"
+        )
+
     # Validate sprite.svg XML and verify every icon/crestIcon referenced in js/data/*.js exists
     sprite_path = WEB / "assets" / "icons" / "sprite.svg"
     try:
@@ -217,8 +231,9 @@ def check_asset_manifest() -> None:
                 if icon_id not in symbol_ids:
                     fail(f"Missing SVG symbol #{icon_id} referenced in {data_js.relative_to(ROOT)}")
 
+    stream_info = f", stream {stream_bytes / 1024:.1f} KB / {stream_budget_kb} KB" if data.get("stream") else ""
     ok(
-        f"assets/manifest.json & sprite.svg validated (preload {preload_bytes / 1024:.1f} KB + lazy {lazy_bytes / 1024:.1f} KB = {(preload_bytes + lazy_bytes) / 1024:.1f} KB / {budget_kb} KB, {len(symbol_ids)} symbols)"
+        f"assets/manifest.json & sprite.svg validated (preload {preload_bytes / 1024:.1f} KB + lazy {lazy_bytes / 1024:.1f} KB = {(preload_bytes + lazy_bytes) / 1024:.1f} KB / {budget_kb} KB{stream_info}, {len(symbol_ids)} symbols)"
     )
 
 

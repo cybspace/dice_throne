@@ -9,8 +9,8 @@
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.7.9';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.9';
+const CACHE_NAME = 'dtl-code-v0.7.10';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.10';
 const NETWORK_TIMEOUT_MS = 4500;
 
 const VERSION_NUM = CACHE_NAME.replace(/^dtl-code-v/, '');
@@ -29,11 +29,24 @@ const PRECACHE_ASSETS = [
   './assets/art/arena_forge.jpg',
   './assets/art/arena_cathedral.jpg',
   './assets/art/arena_crypt.jpg',
-  './assets/audio/dice_roll_1.wav',
-  './assets/audio/dice_roll_2.wav',
-  './assets/audio/hit_heavy.wav',
-  './assets/audio/shield_block.wav',
   './assets/audio/ui_pluck.mp3',
+  './assets/audio/dice_roll_full_1.mp3',
+  './assets/audio/dice_roll_full_2.mp3',
+  './assets/audio/dice_roll_full_3.mp3',
+  './assets/audio/dice_roll_single_1.mp3',
+  './assets/audio/dice_roll_single_2.mp3',
+  './assets/audio/dice_chain_lock.mp3',
+  './assets/audio/dice_chain_unlock.mp3',
+  './assets/audio/shield_block_1.mp3',
+  './assets/audio/shield_block_2.mp3',
+  './assets/audio/evade_dodge.mp3',
+  './assets/audio/dot_bleed.mp3',
+  './assets/audio/dot_burn.mp3',
+  './assets/audio/dot_poison.mp3',
+  './assets/audio/card_fate.mp3',
+  './assets/audio/timer_tick.mp3',
+  './assets/audio/match_victory.mp3',
+  './assets/audio/match_defeat.mp3',
   './icons/icon.svg',
   './css/tokens.css',
   './css/styles.css',

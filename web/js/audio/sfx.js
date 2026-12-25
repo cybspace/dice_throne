@@ -1,20 +1,79 @@
 /**
- * Hybrid Web Audio SFX engine for Dice Throne Lite.
- * - Lazily decodes compact audio samples (WAV dice/combat + compressed MP3 muted UI pluck)
- *   for rich tactile acoustics while seamlessly falling back to procedural Web Audio synthesis.
+ * Hybrid Web Audio SFX & Ambient BGM engine for Dice Throne Lite.
+ * - Uses 57 compact MP3 assets (56 Dark Grimoire foley/skill/voice/BGM files + ui_pluck.mp3)
+ *   with seamless procedural Web Audio fallbacks if a sample is still decoding or unavailable.
  * - NEVER creates or resumes AudioContext before a real user gesture (avoids Chromium/WebView2
  *   and iOS WKWebView permanently-pending resume() deadlock).
  * - Calls ctx.resume() synchronously inside user-gesture handlers (required by iOS WebKit),
  *   recovers from 'suspended' & 'interrupted', sets iOS AudioSession ('playback'), and limits output.
+ * - Prioritizes loading: core UI/dice/combat SFX load on first unlock; hero skills & hurt vocals
+ *   are lazily fetched per active match; BGM loops stream lazily via HTMLAudioElement.
  */
 
-const SAMPLE_URLS = {
-  dice1: './assets/audio/dice_roll_1.wav',
-  dice2: './assets/audio/dice_roll_2.wav',
-  hitHeavy: './assets/audio/hit_heavy.wav',
-  block: './assets/audio/shield_block.wav',
+const CORE_SAMPLE_URLS = {
   click: './assets/audio/ui_pluck.mp3',
+  diceFull1: './assets/audio/dice_roll_full_1.mp3',
+  diceFull2: './assets/audio/dice_roll_full_2.mp3',
+  diceFull3: './assets/audio/dice_roll_full_3.mp3',
+  diceSingle1: './assets/audio/dice_roll_single_1.mp3',
+  diceSingle2: './assets/audio/dice_roll_single_2.mp3',
+  chainLock: './assets/audio/dice_chain_lock.mp3',
+  chainUnlock: './assets/audio/dice_chain_unlock.mp3',
+  shieldBlock1: './assets/audio/shield_block_1.mp3',
+  shieldBlock2: './assets/audio/shield_block_2.mp3',
+  evadeDodge: './assets/audio/evade_dodge.mp3',
+  dotBleed: './assets/audio/dot_bleed.mp3',
+  dotBurn: './assets/audio/dot_burn.mp3',
+  dotPoison: './assets/audio/dot_poison.mp3',
+  cardFate: './assets/audio/card_fate.mp3',
+  timerTick: './assets/audio/timer_tick.mp3',
+  matchVictory: './assets/audio/match_victory.mp3',
+  matchDefeat: './assets/audio/match_defeat.mp3',
 };
+
+const HERO_SKILLS = {
+  berserker: [
+    'sword_strike',
+    'berserk_fury',
+    'warcry',
+    'bloodlet',
+    'shieldbreaker',
+    'titan_wrath',
+  ],
+  paladin: [
+    'righteous_strike',
+    'radiant_blade',
+    'iron_prayer',
+    'shield_bash',
+    'judgment',
+    'heaven_wrath',
+  ],
+  pyromancer: [
+    'fire_bolt',
+    'incinerate',
+    'kindle',
+    'lava_surge',
+    'meteor_drop',
+    'supernova',
+  ],
+  shadow: [
+    'shadow_stab',
+    'blade_dance',
+    'smoke_veil',
+    'venom_lunge',
+    'lethal_toxin',
+    'shadow_verdict',
+  ],
+};
+
+const BGM_URLS = {
+  tavern: './assets/audio/bgm_tavern_hearth.mp3',
+  forge: './assets/audio/bgm_forge_embers.mp3',
+  crypt: './assets/audio/bgm_crypt_cathedral.mp3',
+};
+
+const BGM_TARGET_VOLUME = 0.34;
+const BGM_FADE_MS = 550;
 
 export class SoundEngine {
   constructor() {
@@ -24,8 +83,17 @@ export class SoundEngine {
     this._noiseBuffer = null;
     this._unlocked = false;
     this.samples = new Map();
-    this._samplesLoading = false;
-    this._lastDiceSample = 0;
+    this._pendingLoads = new Map();
+    this._corePreloaded = false;
+    this._preloadedHeroes = new Set();
+    this._lastVariant = new Map();
+
+    // Ambient BGM state
+    this._ambientKey = null;
+    this._desiredAmbientKey = null;
+    this._bgmAudio = null;
+    this._bgmFadeTimer = null;
+
     this._bindLifecycle();
   }
 
@@ -37,9 +105,131 @@ export class SoundEngine {
   setMuted(muted, { fromGesture = false } = {}) {
     this.muted = Boolean(muted);
     if (this.muted) {
+      this._pauseAmbientImmediate();
       this.suspend();
     } else if (fromGesture) {
       this.unlock(true);
+      if (this._desiredAmbientKey) {
+        this._syncAmbientPlayback(this._desiredAmbientKey);
+      }
+    }
+  }
+
+  /**
+   * Select ambient loop for the active screen/arena.
+   * Maps 'cathedral' and 'crypt' to the shared gothic loop.
+   * @param {'tavern'|'forge'|'cathedral'|'crypt'|null} arenaId
+   */
+  setAmbient(arenaId) {
+    let key = null;
+    if (arenaId === 'tavern' || arenaId === 'forge') key = arenaId;
+    else if (arenaId === 'cathedral' || arenaId === 'crypt') key = 'crypt';
+
+    this._desiredAmbientKey = key;
+    if (this.muted || !this._unlocked || document.hidden) return;
+    this._syncAmbientPlayback(key);
+  }
+
+  _clearBgmFade() {
+    if (this._bgmFadeTimer) {
+      clearInterval(this._bgmFadeTimer);
+      this._bgmFadeTimer = null;
+    }
+  }
+
+  _fadeAudioTo(audio, targetVol, durationMs, onDone) {
+    this._clearBgmFade();
+    if (!audio) {
+      if (onDone) onDone();
+      return;
+    }
+    const startVol = audio.volume;
+    const delta = targetVol - startVol;
+    if (Math.abs(delta) < 0.01 || durationMs <= 0) {
+      audio.volume = Math.max(0, Math.min(1, targetVol));
+      if (onDone) onDone();
+      return;
+    }
+    const stepMs = 40;
+    const steps = Math.max(1, Math.round(durationMs / stepMs));
+    let i = 0;
+    this._bgmFadeTimer = setInterval(() => {
+      i++;
+      const t = Math.min(1, i / steps);
+      audio.volume = Math.max(0, Math.min(1, startVol + delta * t));
+      if (t >= 1) {
+        this._clearBgmFade();
+        if (onDone) onDone();
+      }
+    }, stepMs);
+  }
+
+  _pauseAmbientImmediate() {
+    this._clearBgmFade();
+    if (this._bgmAudio) {
+      try {
+        this._bgmAudio.pause();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  _syncAmbientPlayback(key) {
+    if (!key || !BGM_URLS[key]) {
+      const prev = this._bgmAudio;
+      this._ambientKey = null;
+      if (prev && !prev.paused) {
+        this._fadeAudioTo(prev, 0, BGM_FADE_MS, () => {
+          try {
+            prev.pause();
+          } catch {
+            // ignore
+          }
+        });
+      }
+      return;
+    }
+
+    if (this._ambientKey === key && this._bgmAudio) {
+      if (this._bgmAudio.paused && !this.muted && !document.hidden) {
+        this._bgmAudio.play().then(() => {
+          this._fadeAudioTo(this._bgmAudio, BGM_TARGET_VOLUME, BGM_FADE_MS);
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    const startNewTrack = () => {
+      if (this.muted || document.hidden || this._desiredAmbientKey !== key) return;
+      if (typeof Audio !== 'function') return;
+      const audio = new Audio(BGM_URLS[key]);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = 0;
+      this._bgmAudio = audio;
+      this._ambientKey = key;
+      audio.play().then(() => {
+        if (this._bgmAudio === audio && !this.muted && !document.hidden) {
+          this._fadeAudioTo(audio, BGM_TARGET_VOLUME, BGM_FADE_MS);
+        }
+      }).catch(() => {
+        // Will retry cleanly on next user gesture
+      });
+    };
+
+    const prev = this._bgmAudio;
+    if (prev && !prev.paused) {
+      this._fadeAudioTo(prev, 0, Math.round(BGM_FADE_MS * 0.6), () => {
+        try {
+          prev.pause();
+        } catch {
+          // ignore
+        }
+        startNewTrack();
+      });
+    } else {
+      startNewTrack();
     }
   }
 
@@ -66,7 +256,9 @@ export class SoundEngine {
       this._noiseBuffer = null;
       this._unlocked = false;
       this.samples.clear();
-      this._samplesLoading = false;
+      this._pendingLoads.clear();
+      this._corePreloaded = false;
+      this._preloadedHeroes.clear();
 
       try {
         const master = this.ctx.createGain();
@@ -104,30 +296,84 @@ export class SoundEngine {
     }
   }
 
-  /** Lazily fetch and decode optional WAV samples into AudioBuffers (non-blocking, SW-cached). */
-  _preloadSamples(ctx) {
-    if (!ctx || this._samplesLoading || typeof fetch !== 'function') return;
-    this._samplesLoading = true;
-    Object.entries(SAMPLE_URLS).forEach(([key, url]) => {
-      if (this.samples.has(key)) return;
-      fetch(url)
-        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
-        .then((arr) => {
-          if (!arr || this.ctx !== ctx || ctx.state === 'closed') return null;
-          return ctx.decodeAudioData(arr);
-        })
-        .then((decoded) => {
-          if (decoded && this.ctx === ctx) {
-            this.samples.set(key, decoded);
-          }
-        })
-        .catch(() => {
-          // Procedural fallback remains active seamlessly
-        });
+  _loadSample(ctx, key, url) {
+    if (!ctx || typeof fetch !== 'function') return;
+    if (this.samples.has(key) || this._pendingLoads.has(key)) return;
+    const p = fetch(url)
+      .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+      .then((arr) => {
+        if (!arr || this.ctx !== ctx || ctx.state === 'closed') return null;
+        return ctx.decodeAudioData(arr);
+      })
+      .then((decoded) => {
+        if (decoded && this.ctx === ctx) {
+          this.samples.set(key, decoded);
+        }
+      })
+      .catch(() => {
+        // Procedural fallback remains active seamlessly
+      })
+      .finally(() => {
+        if (this._pendingLoads.get(key) === p) {
+          this._pendingLoads.delete(key);
+        }
+      });
+    this._pendingLoads.set(key, p);
+  }
+
+  /** Lazily fetch and decode core UI/dice/combat MP3 samples. */
+  _preloadCoreSamples(ctx) {
+    if (!ctx || this._corePreloaded) return;
+    this._corePreloaded = true;
+    Object.entries(CORE_SAMPLE_URLS).forEach(([key, url]) => {
+      this._loadSample(ctx, key, url);
     });
   }
 
-  _playSample(ctx, out, key, { gain = 0.92, rateMin = 0.95, rateMax = 1.05, maxDur = 0 } = {}) {
+  /**
+   * Lazily fetch and decode skills & hurt vocals for the specified hero IDs.
+   * Safe to call before AudioContext exists — queues automatically on unlock.
+   * @param {string[]} heroIds
+   */
+  preloadHeroes(heroIds = []) {
+    heroIds.forEach((heroId) => {
+      if (!heroId || !HERO_SKILLS[heroId]) return;
+      this._preloadedHeroes.add(heroId);
+      if (this.ctx && this.ctx.state !== 'closed') {
+        this._fetchHeroSamples(this.ctx, heroId);
+      }
+    });
+  }
+
+  _fetchHeroSamples(ctx, heroId) {
+    const skills = HERO_SKILLS[heroId];
+    if (!skills) return;
+    skills.forEach((skillId) => {
+      this._loadSample(
+        ctx,
+        `skill:${heroId}:${skillId}`,
+        `./assets/audio/skill_${heroId}_${skillId}.mp3`
+      );
+    });
+    ['light', 'heavy', 'ko'].forEach((sev) => {
+      this._loadSample(
+        ctx,
+        `hurt:${heroId}:${sev}`,
+        `./assets/audio/hurt_${heroId}_${sev}.mp3`
+      );
+    });
+  }
+
+  _pickVariant(groupKey, keys) {
+    if (keys.length <= 1) return keys[0];
+    const last = this._lastVariant.get(groupKey);
+    const pool = keys.filter((k) => k !== last);
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || keys[0];
+    this._lastVariant.set(groupKey, chosen);
+    return chosen;
+  }
+
+  _playSample(ctx, out, key, { gain = 0.92, rateMin = 0.96, rateMax = 1.04, maxDur = 0 } = {}) {
     const buf = this.samples.get(key);
     if (!buf) return false;
     const now = ctx.currentTime;
@@ -169,10 +415,20 @@ export class SoundEngine {
       this._playSilentUnlockPulse(ctx);
     }
 
-    this._preloadSamples(ctx);
+    this._preloadCoreSamples(ctx);
+    this._preloadedHeroes.forEach((heroId) => this._fetchHeroSamples(ctx, heroId));
+
+    const finishUnlock = () => {
+      if (this.ctx === ctx && ctx.state === 'running') {
+        this._unlocked = true;
+        if (this._desiredAmbientKey && !this.muted && !document.hidden) {
+          this._syncAmbientPlayback(this._desiredAmbientKey);
+        }
+      }
+    };
 
     if (ctx.state === 'running') {
-      this._unlocked = true;
+      finishUnlock();
       return Promise.resolve();
     }
 
@@ -180,13 +436,7 @@ export class SoundEngine {
     try {
       const p = ctx.resume();
       if (p && typeof p.then === 'function') {
-        return p
-          .then(() => {
-            if (this.ctx === ctx && ctx.state === 'running') {
-              this._unlocked = true;
-            }
-          })
-          .catch(() => {});
+        return p.then(finishUnlock).catch(() => {});
       }
     } catch {
       // ignore resume errors
@@ -195,6 +445,7 @@ export class SoundEngine {
   }
 
   suspend() {
+    this._pauseAmbientImmediate();
     if (this.ctx && this.ctx.state === 'running') {
       this.ctx.suspend().catch(() => {});
     }
@@ -204,6 +455,8 @@ export class SoundEngine {
     const onGesture = () => {
       if (!this.muted && (!this.ctx || this.ctx.state !== 'running' || !this._unlocked)) {
         this.unlock(true);
+      } else if (!this.muted && this._desiredAmbientKey && (!this._bgmAudio || this._bgmAudio.paused)) {
+        this._syncAmbientPlayback(this._desiredAmbientKey);
       }
     };
     // Capture-phase listeners across pointer/touch/click/key guarantee synchronous unlock in iOS WKWebView & TMA
@@ -217,8 +470,12 @@ export class SoundEngine {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this.suspend();
-      } else if (this.ctx && !this.muted && this.ctx.state !== 'running') {
-        this.unlock(false);
+      } else if (!this.muted) {
+        if (this.ctx && this.ctx.state !== 'running') {
+          this.unlock(false);
+        } else if (this._desiredAmbientKey) {
+          this._syncAmbientPlayback(this._desiredAmbientKey);
+        }
       }
     });
     // Do NOT suspend on window blur: in Telegram Desktop/Mobile Mini App iframes blur fires on chrome taps
@@ -282,7 +539,7 @@ export class SoundEngine {
     return buf;
   }
 
-  /** Soft muted short pluck for menus, skills, tabs, and UI controls (MP3 sample + procedural fallback). */
+  /** Soft muted short pluck for menus, skills, tabs, and UI controls. */
   playClick() {
     this._withContext((ctx, out) => {
       const usedSample = this._playSample(ctx, out, 'click', {
@@ -312,17 +569,18 @@ export class SoundEngine {
     });
   }
 
-  /** Realistic wooden/bone dice clatter (decoded WAV sample with procedural fallback). */
+  /** Realistic carved bone dice clatter (3 full variants for 3-5 dice, 2 single variants for 1-2). */
   playDiceRoll(count = 5) {
     this._withContext((ctx, out) => {
       const n = Math.max(1, Math.min(5, count));
-      this._lastDiceSample = this._lastDiceSample === 1 ? 2 : 1;
-      const key = this._lastDiceSample === 1 ? 'dice1' : 'dice2';
+      const key =
+        n <= 2
+          ? this._pickVariant('diceSingle', ['diceSingle1', 'diceSingle2'])
+          : this._pickVariant('diceFull', ['diceFull1', 'diceFull2', 'diceFull3']);
       const usedSample = this._playSample(ctx, out, key, {
-        gain: n <= 2 ? 0.78 : 0.94,
-        rateMin: n <= 2 ? 1.06 : 0.94,
-        rateMax: n <= 2 ? 1.16 : 1.06,
-        maxDur: n === 1 ? 0.16 : n === 2 ? 0.24 : 0,
+        gain: n <= 2 ? 0.88 : 0.96,
+        rateMin: 0.96,
+        rateMax: 1.04,
       });
       if (usedSample) return;
 
@@ -363,6 +621,11 @@ export class SoundEngine {
   /** Metallic iron chain & padlock clink when locking/unlocking a bone die. */
   playHold(locked) {
     this._withContext((ctx, out) => {
+      const key = locked ? 'chainLock' : 'chainUnlock';
+      if (this._playSample(ctx, out, key, { gain: locked ? 0.9 : 0.82, rateMin: 0.97, rateMax: 1.03 })) {
+        return;
+      }
+
       const now = ctx.currentTime;
       const freqs = locked ? [1260, 1980, 2960] : [760, 1140];
       freqs.forEach((f, idx) => {
@@ -382,16 +645,57 @@ export class SoundEngine {
     });
   }
 
+  /**
+   * Play hero-specific skill SFX with fallback to generic hit/ultimate synth.
+   * @param {string} heroId
+   * @param {string} skillId
+   * @param {boolean} [isUltimate]
+   */
+  playSkill(heroId, skillId, isUltimate = false) {
+    this._withContext((ctx, out) => {
+      const key = `skill:${heroId}:${skillId}`;
+      const played = this._playSample(ctx, out, key, {
+        gain: isUltimate ? 1.0 : 0.92,
+        rateMin: 0.98,
+        rateMax: 1.02,
+      });
+      if (played) return;
+      if (heroId && skillId && HERO_SKILLS[heroId]?.includes(skillId)) {
+        this._loadSample(ctx, key, `./assets/audio/skill_${heroId}_${skillId}.mp3`);
+      }
+      if (isUltimate) this.playUltimate();
+      else this.playHit(false);
+    });
+  }
+
+  /**
+   * Play hero-specific hurt / KO vocalization after a short optional delay so it sits cleanly behind the skill hit.
+   * @param {string} heroId
+   * @param {'light'|'heavy'|'ko'} [severity]
+   * @param {number} [delayMs]
+   */
+  playHurt(heroId, severity = 'light', delayMs = 0) {
+    if (!heroId || !HERO_SKILLS[heroId]) return;
+    const trigger = () => {
+      this._withContext((ctx, out) => {
+        const sev = severity === 'ko' || severity === 'heavy' ? severity : 'light';
+        const key = `hurt:${heroId}:${sev}`;
+        const played = this._playSample(ctx, out, key, {
+          gain: sev === 'ko' ? 0.9 : sev === 'heavy' ? 0.82 : 0.72,
+          rateMin: 0.98,
+          rateMax: 1.02,
+        });
+        if (!played) {
+          this._loadSample(ctx, key, `./assets/audio/hurt_${heroId}_${sev}.mp3`);
+        }
+      });
+    };
+    if (delayMs > 0) setTimeout(trigger, delayMs);
+    else trigger();
+  }
+
   playHit(heavy = false) {
     this._withContext((ctx, out) => {
-      const usedSample = this._playSample(ctx, out, 'hitHeavy', {
-        gain: heavy ? 0.94 : 0.72,
-        rateMin: heavy ? 0.92 : 1.18,
-        rateMax: heavy ? 1.04 : 1.32,
-        maxDur: heavy ? 0 : 0.22,
-      });
-      if (usedSample) return;
-
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       osc.type = heavy ? 'sawtooth' : 'triangle';
@@ -451,12 +755,10 @@ export class SoundEngine {
 
   playBlock() {
     this._withContext((ctx, out) => {
-      const usedSample = this._playSample(ctx, out, 'block', {
-        gain: 0.85,
-        rateMin: 0.94,
-        rateMax: 1.07,
-      });
-      if (usedSample) return;
+      const key = this._pickVariant('block', ['shieldBlock1', 'shieldBlock2']);
+      if (this._playSample(ctx, out, key, { gain: 0.9, rateMin: 0.96, rateMax: 1.04 })) {
+        return;
+      }
 
       const now = ctx.currentTime;
       [560, 840, 1260].forEach((freq, idx) => {
@@ -475,8 +777,33 @@ export class SoundEngine {
     });
   }
 
+  playEvade() {
+    this._withContext((ctx, out) => {
+      if (this._playSample(ctx, out, 'evadeDodge', { gain: 0.92, rateMin: 0.97, rateMax: 1.04 })) {
+        return;
+      }
+      this.playFate();
+    });
+  }
+
+  /** @param {'bleed'|'burn'|'poison'} status */
+  playDot(status) {
+    this._withContext((ctx, out) => {
+      const key =
+        status === 'burn' ? 'dotBurn' : status === 'poison' ? 'dotPoison' : 'dotBleed';
+      if (this._playSample(ctx, out, key, { gain: 0.85, rateMin: 0.97, rateMax: 1.03 })) {
+        return;
+      }
+      this.playHit(false);
+    });
+  }
+
   playFate() {
     this._withContext((ctx, out) => {
+      if (this._playSample(ctx, out, 'cardFate', { gain: 0.9, rateMin: 0.97, rateMax: 1.03 })) {
+        return;
+      }
+
       const now = ctx.currentTime;
       [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
         const osc = ctx.createOscillator();
@@ -496,6 +823,10 @@ export class SoundEngine {
 
   playTick() {
     this._withContext((ctx, out) => {
+      if (this._playSample(ctx, out, 'timerTick', { gain: 0.78, rateMin: 0.98, rateMax: 1.02 })) {
+        return;
+      }
+
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
@@ -513,6 +844,11 @@ export class SoundEngine {
 
   playMatchEnd(victory) {
     this._withContext((ctx, out) => {
+      const key = victory ? 'matchVictory' : 'matchDefeat';
+      if (this._playSample(ctx, out, key, { gain: 0.95, rateMin: 1.0, rateMax: 1.0 })) {
+        return;
+      }
+
       const now = ctx.currentTime;
       const notes = victory ? [293.66, 369.99, 440, 587.33] : [293.66, 261.63, 220, 196];
       notes.forEach((freq, i) => {
