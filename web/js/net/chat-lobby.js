@@ -12,6 +12,8 @@ import { WssMultiRelayTransport } from './transport-wss.js';
 const TABLE_TTL_MS = 15000;
 const ADVERT_INTERVAL_MS = 4500;
 const PRUNE_INTERVAL_MS = 3000;
+const QUERY_REPLY_COOLDOWN_MS = 1500;
+export const MAX_CHAT_TABLES = 24;
 
 /**
  * Derive an opaque roomId + AES-128-GCM key for a Telegram `chat_instance`.
@@ -29,11 +31,12 @@ export function deriveChatLobbyChannel(chatInstance) {
 
 export class ChatLobbyDirectory {
   /**
-   * @param {{ transport?: object, localUser: { id: string, name: string }, onUpdate?: (tables: Array<object>, status: string) => void }} opts
+   * @param {{ transport?: object, localUser: { id: string, name: string }, maxTables?: number, onUpdate?: (tables: Array<object>, status: string) => void }} opts
    */
-  constructor({ transport, localUser, onUpdate } = {}) {
+  constructor({ transport, localUser, maxTables, onUpdate } = {}) {
     this.transport = transport || new WssMultiRelayTransport();
     this.localUser = localUser || { id: 'anon', name: 'Игрок' };
+    this.maxTables = Number.isInteger(maxTables) && maxTables > 0 ? maxTables : MAX_CHAT_TABLES;
     this.onUpdate = onUpdate || null;
 
     this.chatInstance = null;
@@ -44,6 +47,8 @@ export class ChatLobbyDirectory {
 
     this.tables = new Map(); // tableRoomId -> { roomId, token, hostId, hostName, presetId, seenAt }
     this.hostedTable = null; // { roomId, token, presetId }
+    this._lastQueryReplyAt = 0;
+    this.droppedSpamTablesCount = 0;
 
     this.advertTimer = null;
     this.pruneTimer = null;
@@ -179,7 +184,13 @@ export class ChatLobbyDirectory {
     if (env.senderId === this.localUser.id) return;
 
     if (env.type === 'TABLE_QUERY') {
-      if (this.hostedTable) this._sendAdvert();
+      if (this.hostedTable) {
+        const now = Date.now();
+        if (now - this._lastQueryReplyAt >= QUERY_REPLY_COOLDOWN_MS) {
+          this._lastQueryReplyAt = now;
+          this._sendAdvert();
+        }
+      }
       return;
     }
 
@@ -191,17 +202,44 @@ export class ChatLobbyDirectory {
       return;
     }
 
-    if (env.type === 'TABLE_ADVERT' && env.table) {
+    if (env.type === 'TABLE_ADVERT' && env.table && typeof env.table === 'object') {
       const t = env.table;
-      if (!t.token || !t.roomId || t.hostId === this.localUser.id) return;
+      if (
+        typeof t.token !== 'string' ||
+        typeof t.roomId !== 'string' ||
+        t.token.length > 512 ||
+        t.roomId.length > 64 ||
+        t.hostId === this.localUser.id
+      ) {
+        return;
+      }
       const decoded = decodeRoomToken(t.token);
       if (!decoded || decoded.roomId !== t.roomId) return;
+
+      const hostId = String(env.senderId || t.hostId || '').slice(0, 64);
+      if (!hostId || hostId === this.localUser.id) return;
+
+      // Enforce 1 open table per hostId so a single spammer cannot flood the directory with fake tables
+      for (const [existingId, entry] of this.tables.entries()) {
+        if (entry.hostId === hostId && existingId !== t.roomId) {
+          this.tables.delete(existingId);
+        }
+      }
+
+      // Enforce global maxTables cap (prune expired entries first; reject new entries once full)
+      if (!this.tables.has(t.roomId) && this.tables.size >= this.maxTables) {
+        this._pruneExpired(false);
+        if (this.tables.size >= this.maxTables) {
+          this.droppedSpamTablesCount += 1;
+          return;
+        }
+      }
 
       this.tables.set(t.roomId, {
         roomId: t.roomId,
         token: t.token,
         presetId: decoded.presetId,
-        hostId: String(t.hostId || env.senderId || ''),
+        hostId,
         hostName: String(t.hostName || 'Дуэлянт').slice(0, 28),
         seenAt: Date.now(),
       });
@@ -209,7 +247,7 @@ export class ChatLobbyDirectory {
     }
   }
 
-  _pruneExpired() {
+  _pruneExpired(emit = true) {
     const now = Date.now();
     let removed = false;
     for (const [id, entry] of this.tables.entries()) {
@@ -218,7 +256,7 @@ export class ChatLobbyDirectory {
         removed = true;
       }
     }
-    if (removed) this._emit();
+    if (removed && emit) this._emit();
   }
 
   _emit() {

@@ -96,6 +96,10 @@ function buildMqttPublish(topic, payloadStr) {
 const MQTT_PINGREQ = new Uint8Array([0xc0, 0x00]);
 
 const MAX_RX_BUFFER_BYTES = 262144;
+export const MAX_ENCRYPTED_PAYLOAD_BYTES = 65536;
+export const RX_RATE_LIMIT_MAX = 40;
+export const RX_RATE_LIMIT_WINDOW_MS = 1000;
+export const WS_CLOSE_SERVER_FULL = 4029;
 const BASE_BACKOFF_MS = 1500;
 const MAX_BACKOFF_MS = 12000;
 const PING_INTERVAL_MS = 10000;
@@ -133,6 +137,10 @@ export function parseMqttStream(buf) {
       }
     } while ((digit & 128) !== 0);
 
+    if (remLen > MAX_RX_BUFFER_BYTES) {
+      // Oversized or corrupt MQTT frame -> discard immediately before allocating/decoding
+      return { packets, remaining: new Uint8Array(0) };
+    }
     if (truncatedHeader || pos + remLen > buf.length) {
       return { packets, remaining: buf.slice(frameStart) };
     }
@@ -162,21 +170,42 @@ export function parseMqttStream(buf) {
 
 export class WssMultiRelayTransport {
   /**
-   * @param {{ relays?: Array<string | { url: string, username?: string, password?: string }> }} [options]
+   * @param {{
+   *   relays?: Array<string | { url: string, username?: string, password?: string }>,
+   *   maxPayloadBytes?: number,
+   *   rateLimitMax?: number,
+   *   rateLimitWindowMs?: number
+   * }} [options]
    */
   constructor(options = {}) {
     this.relays = (options.relays || DEFAULT_RELAYS).map(normalizeRelay);
+    this.maxPayloadBytes = Number.isFinite(options.maxPayloadBytes)
+      ? options.maxPayloadBytes
+      : MAX_ENCRYPTED_PAYLOAD_BYTES;
+    this.rateLimitMax = Number.isFinite(options.rateLimitMax)
+      ? options.rateLimitMax
+      : RX_RATE_LIMIT_MAX;
+    this.rateLimitWindowMs = Number.isFinite(options.rateLimitWindowMs)
+      ? options.rateLimitWindowMs
+      : RX_RATE_LIMIT_WINDOW_MS;
+
     this.crypto = null;
     this.topic = '';
     this.roomId = '';
     this.sockets = new Map();
     this.reconnectTimers = new Map();
     this.backoffByUrl = new Map();
+    this.serverFullRelays = new Set();
+    this.serverFull = false;
+    this.serverFullReason = '';
     this.pingTimer = null;
     this.bc = null;
     this.localPeerActive = false;
     this.seenRaw = new Set();
     this.seenIds = new Set();
+    this._rxTimestamps = [];
+    this.droppedOversizeCount = 0;
+    this.droppedRateLimitCount = 0;
     this.messageListeners = new Set();
     this.statusListeners = new Set();
     this.closed = false;
@@ -205,12 +234,16 @@ export class WssMultiRelayTransport {
     if (this.closed) status = 'offline';
     else if (this.connectedCount > 0) status = 'online';
     else if (this.localPeerActive) status = 'local';
+    else if (this.serverFull) status = 'server_full';
 
     const info = {
       status,
       connectedRelays: this.connectedCount,
       totalRelays: this.relays.length,
       localPeerActive: this.localPeerActive,
+      serverFull: this.serverFull,
+      closeCode: this.serverFull ? WS_CLOSE_SERVER_FULL : null,
+      reason: this.serverFull ? this.serverFullReason : '',
     };
     for (const cb of this.statusListeners) cb(info);
   }
@@ -267,9 +300,10 @@ export class WssMultiRelayTransport {
    * Called on TMA `activated`, window `focus`/`pageshow`/`online`, and `visibilitychange`.
    */
   ensureConnected() {
-    if (this.closed || !this.roomId) return;
+    if (this.closed || this.serverFull || !this.roomId) return;
     const now = Date.now();
     for (const relay of this.relays) {
+      if (this.serverFullRelays.has(relay.url)) continue;
       const entry = this.sockets.get(relay.url);
       if (!entry) {
         clearTimeout(this.reconnectTimers.get(relay.url));
@@ -338,7 +372,7 @@ export class WssMultiRelayTransport {
   }
 
   _scheduleReconnect(relay) {
-    if (this.closed) return;
+    if (this.closed || this.serverFull || this.serverFullRelays.has(relay.url)) return;
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     const isHidden = typeof document !== 'undefined' && document.hidden;
     if (isOffline || isHidden) {
@@ -357,8 +391,43 @@ export class WssMultiRelayTransport {
     this.reconnectTimers.set(relay.url, timer);
   }
 
+  _handleRelayClose(relay, entry, closeEvent) {
+    if (this.sockets.get(relay.url) !== entry) return;
+    if (entry.ready) {
+      entry.ready = false;
+      this.connectedCount = Math.max(0, this.connectedCount - 1);
+    }
+    this.sockets.delete(relay.url);
+
+    const code = closeEvent && typeof closeEvent.code === 'number' ? closeEvent.code : 0;
+    if (code === WS_CLOSE_SERVER_FULL) {
+      this.serverFullRelays.add(relay.url);
+      this.serverFullReason = (closeEvent && closeEvent.reason) || 'Server Full';
+      clearTimeout(this.reconnectTimers.get(relay.url));
+      this.reconnectTimers.delete(relay.url);
+
+      if (
+        this.connectedCount === 0 &&
+        !this.localPeerActive &&
+        this.serverFullRelays.size >= this.relays.length
+      ) {
+        this.serverFull = true;
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
+        for (const t of this.reconnectTimers.values()) clearTimeout(t);
+        this.reconnectTimers.clear();
+      }
+      this._emitStatus();
+      return;
+    }
+
+    this._emitStatus();
+    this._scheduleReconnect(relay);
+  }
+
   _openRelay(relay) {
-    if (this.closed || this.sockets.has(relay.url)) return;
+    if (this.closed || this.serverFull || this.serverFullRelays.has(relay.url)) return;
+    if (this.sockets.has(relay.url)) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
       const ws = new WebSocket(relay.url, ['mqtt']);
@@ -412,17 +481,6 @@ export class WssMultiRelayTransport {
         }
       };
 
-      const onDrop = () => {
-        if (this.sockets.get(relay.url) !== entry) return;
-        if (entry.ready) {
-          entry.ready = false;
-          this.connectedCount = Math.max(0, this.connectedCount - 1);
-          this._emitStatus();
-        }
-        this.sockets.delete(relay.url);
-        this._scheduleReconnect(relay);
-      };
-
       ws.onerror = () => {
         try {
           ws.close();
@@ -430,29 +488,54 @@ export class WssMultiRelayTransport {
           // ignore
         }
       };
-      ws.onclose = onDrop;
+      ws.onclose = (ev) => this._handleRelayClose(relay, entry, ev);
     } catch {
       this._scheduleReconnect(relay);
     }
   }
 
-  async _handleEncryptedPayload(raw) {
-    if (!this.crypto || this.closed || typeof raw !== 'string') return;
+  _consumeRxRateLimit(now = Date.now()) {
+    if (this.rateLimitMax <= 0) return true;
+    const cutoff = now - this.rateLimitWindowMs;
+    while (this._rxTimestamps.length > 0 && this._rxTimestamps[0] <= cutoff) {
+      this._rxTimestamps.shift();
+    }
+    if (this._rxTimestamps.length >= this.rateLimitMax) {
+      return false;
+    }
+    this._rxTimestamps.push(now);
+    return true;
+  }
 
-    // Deduplicate identical ciphertext across multiple relays BEFORE expensive AES-GCM decrypt
+  async _handleEncryptedPayload(raw) {
+    if (!this.crypto || this.closed || typeof raw !== 'string') return false;
+
+    // 1. Strict payload size limit BEFORE hashing or expensive AES-GCM decrypt
+    if (raw.length === 0 || raw.length > this.maxPayloadBytes) {
+      this.droppedOversizeCount += 1;
+      return false;
+    }
+
+    // 2. Deduplicate identical ciphertext across multiple relays BEFORE rate-limit & AES-GCM decrypt
     const rawKey = `${raw.length}:${fnv1a32Hex(raw)}`;
-    if (this.seenRaw.has(rawKey)) return;
+    if (this.seenRaw.has(rawKey)) return false;
     this.seenRaw.add(rawKey);
     if (this.seenRaw.size > 1200) {
       const firstRaw = this.seenRaw.values().next().value;
       this.seenRaw.delete(firstRaw);
     }
 
+    // 3. Per-window rate limit BEFORE AES-GCM decrypt to neutralize ciphertext flood attacks
+    if (!this._consumeRxRateLimit()) {
+      this.droppedRateLimitCount += 1;
+      return false;
+    }
+
     const envelope = await this.crypto.decrypt(raw);
-    if (!envelope || envelope.roomId !== this.roomId) return;
+    if (!envelope || envelope.roomId !== this.roomId) return false;
 
     const dedupeKey = `${envelope.senderId}:${envelope.msgId}`;
-    if (this.seenIds.has(dedupeKey)) return;
+    if (this.seenIds.has(dedupeKey)) return false;
     this.seenIds.add(dedupeKey);
     if (this.seenIds.size > 1200) {
       const first = this.seenIds.values().next().value;
@@ -462,6 +545,7 @@ export class WssMultiRelayTransport {
     for (const cb of this.messageListeners) {
       cb(envelope);
     }
+    return true;
   }
 
   /**
@@ -531,6 +615,10 @@ export class WssMultiRelayTransport {
     }
     this.seenRaw.clear();
     this.seenIds.clear();
+    this._rxTimestamps = [];
+    this.serverFullRelays.clear();
+    this.serverFull = false;
+    this.serverFullReason = '';
     this._emitStatus();
   }
 }

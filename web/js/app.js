@@ -27,7 +27,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.11';
+const APP_VERSION = 'v0.7.12';
 
 class DiceThroneApp {
   constructor() {
@@ -104,6 +104,7 @@ class DiceThroneApp {
       btnEndRematch: document.getElementById('btn-end-rematch'),
       btnEndHome: document.getElementById('btn-end-home'),
       updateBanner: document.getElementById('update-banner'),
+      updateBannerText: document.getElementById('update-banner-text'),
       btnUpdateReload: document.getElementById('btn-update-reload'),
       toast: document.getElementById('toast'),
       spellBanner: document.getElementById('spell-banner'),
@@ -194,6 +195,7 @@ class DiceThroneApp {
     });
 
     this.online = new OnlineController({
+      appVersion: APP_VERSION,
       els: this.els,
       saveStore: this.saveStore,
       getMeta: () => this.meta,
@@ -228,10 +230,12 @@ class DiceThroneApp {
       },
       onShowScreen: (name) => this.showScreen(name),
       onLeaveRoom: () => this.goHome(),
+      onPlayAi: () => this.startOfflinePick('ai'),
       onRenderArena: () => this.renderArena(),
       onRestartPhaseTimer: () => this._restartPhaseTimer(),
       onStopClock: () => this._stopClock(),
       onShowToast: (text) => this.showToast(text),
+      onShowUpdateBanner: (msg) => this.showUpdateBanner(msg),
     });
   }
 
@@ -1331,6 +1335,13 @@ class DiceThroneApp {
     }, ultimate ? 1550 : 1200);
   }
 
+  showUpdateBanner(message = 'Доступно обновление игры') {
+    if (this.els.updateBannerText) {
+      this.els.updateBannerText.textContent = message;
+    }
+    this.els.updateBanner?.classList.add('visible');
+  }
+
   showToast(text) {
     this.els.toast.textContent = text;
     this.els.toast.classList.add('visible');
@@ -1357,7 +1368,7 @@ class DiceThroneApp {
         this.engine.getState().phase !== PHASES.MATCH_END;
       if (inLiveDuel) {
         this.pendingSwUpdate = true;
-        this.els.updateBanner.classList.add('visible');
+        this.showUpdateBanner('Доступно обновление игры');
       } else {
         this.reloadingSw = true;
         window.location.reload();

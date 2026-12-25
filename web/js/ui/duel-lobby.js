@@ -24,22 +24,29 @@ export class DuelLobbyUI {
       heroHint: document.getElementById('lobby-hero-hint'),
       spectatorNote: document.getElementById('lobby-spectator-note'),
       btnSpectatorNew: document.getElementById('btn-spectator-new'),
+      serverFullPanel: document.getElementById('lobby-server-full'),
+      serverFullText: document.getElementById('lobby-server-full-text'),
+      btnServerFullAi: document.getElementById('btn-server-full-ai'),
+      btnServerFullRetry: document.getElementById('btn-server-full-retry'),
     };
 
     this.els.btnShare?.addEventListener('click', () => this.cb.onShare());
     this.els.btnCopy?.addEventListener('click', () => this.cb.onCopyToken());
     this.els.btnLeave?.addEventListener('click', () => this.cb.onLeave());
     this.els.btnSpectatorNew?.addEventListener('click', () => this.cb.onCreateOwnTable());
+    this.els.btnServerFullAi?.addEventListener('click', () => this.cb.onPlayAi?.());
+    this.els.btnServerFullRetry?.addEventListener('click', () => this.cb.onRetryServerFull?.());
   }
 
   render(info) {
     if (!info || !info.room) return;
     const preset = getPresetById(info.room.presetId);
 
+    const isServerFull = info.netStatus === 'server_full';
     const dotClass =
       info.netStatus === 'online' || info.netStatus === 'local'
         ? 'online'
-        : info.netStatus === 'offline'
+        : info.netStatus === 'offline' || isServerFull
           ? 'offline'
           : 'connecting';
     this.els.netDot.className = `net-dot ${dotClass}`;
@@ -48,9 +55,19 @@ export class DuelLobbyUI {
         ? `WSS-реле активны (${info.connectedRelays || 1}) · E2EE`
         : info.netStatus === 'local'
           ? 'Локальный канал вкладок · E2EE'
-          : info.netStatus === 'offline'
-            ? 'Нет сети'
-            : 'Подключение к реле...';
+          : isServerFull
+            ? 'Сервер переполнен (4029)'
+            : info.netStatus === 'offline'
+              ? 'Нет сети'
+              : 'Подключение к реле...';
+
+    if (this.els.serverFullPanel) {
+      this.els.serverFullPanel.style.display = isServerFull ? 'flex' : 'none';
+      if (isServerFull && this.els.serverFullText) {
+        this.els.serverFullText.textContent =
+          'Свободных слотов на онлайн-сервере сейчас нет (код 4029). Попробуйте позже или сыграйте офлайн против AI.';
+      }
+    }
 
     this.els.presetBadge.textContent = `${preset.name} · ${preset.maxHp} HP`;
     this.els.tokenText.textContent = info.room.token;

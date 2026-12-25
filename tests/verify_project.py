@@ -18,6 +18,7 @@ import http.server
 import json
 import re
 import socketserver
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -26,6 +27,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
+
+MAX_REPO_FILE_BYTES = 1024 * 1024  # 1 MB hard cap for tracked/unignored repo files
+FORBIDDEN_REPO_SUFFIXES = (".psd", ".xcf", ".ai", ".eps", ".tif", ".tiff", ".bmp", ".raw", ".pem", ".key")
+# Populated during P2 rebranding ("Bone & Ash") to guard against legacy brand string regressions:
+FORBIDDEN_LEGACY_BRAND_STRINGS: tuple[str, ...] = ()
 
 errors: list[str] = []
 
@@ -338,6 +344,63 @@ def check_http_smoke() -> None:
         server.server_close()
 
 
+def check_repo_hygiene() -> None:
+    files: list[Path] = []
+    try:
+        res = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                rel = line.strip()
+                if not rel:
+                    continue
+                p = ROOT / rel
+                if p.is_file():
+                    files.append(p)
+        else:
+            files = [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts]
+    except Exception:
+        files = [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts]
+
+    oversized: list[str] = []
+    for p in files:
+        rel = p.relative_to(ROOT).as_posix()
+        size = p.stat().st_size
+        if size > MAX_REPO_FILE_BYTES:
+            oversized.append(f"{rel} ({size / 1024:.1f} KB)")
+        lower = rel.lower()
+        if lower.endswith(FORBIDDEN_REPO_SUFFIXES) or lower.endswith(".local.md") or lower.endswith(".notes.md") or Path(rel).name == ".env" or Path(rel).name.startswith(".env."):
+            fail(f"Forbidden local note/secret/raw-art file in repo: {rel}")
+
+    for item in oversized:
+        fail(f"Oversized file (> 1024 KB) tracked/unignored in repo: {item}")
+
+    if FORBIDDEN_LEGACY_BRAND_STRINGS:
+        text_exts = {".html", ".js", ".css", ".json", ".webmanifest", ".md", ".toml", ".yml", ".yaml"}
+        for p in files:
+            if p.suffix.lower() not in text_exts:
+                continue
+            rel = p.relative_to(ROOT).as_posix()
+            if rel == "tests/verify_project.py":
+                continue
+            try:
+                content = p.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            for forbidden in FORBIDDEN_LEGACY_BRAND_STRINGS:
+                if forbidden.lower() in content.lower():
+                    fail(f"Forbidden legacy brand string {forbidden!r} found in {rel}")
+
+    ok(f"Repository hygiene validated ({len(files)} tracked/unignored files <= 1024 KB)")
+
+
 def main() -> int:
     check_versions()
     check_manifest()
@@ -345,6 +408,7 @@ def main() -> int:
     check_asset_manifest()
     check_html_and_ids()
     check_esm_graph_and_engine_purity()
+    check_repo_hygiene()
     check_http_smoke()
 
     if errors:

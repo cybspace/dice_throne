@@ -48,6 +48,23 @@ export class OnlineController {
         this.deps.sfx.playClick();
         this.startOnlineHost(this.deps.getSelectedPresetId());
       },
+      onPlayAi: () => {
+        this.deps.sfx.playClick();
+        this.leaveRoom();
+        this.deps.onPlayAi?.();
+      },
+      onRetryServerFull: () => {
+        this.deps.sfx.playClick();
+        const prevRoom = this.session?.room;
+        const prevRole = this.session?.role;
+        if (prevRoom && prevRole === 'P1') {
+          this.session.hostRoom(prevRoom);
+        } else if (prevRoom) {
+          this.session.joinRoom(prevRoom);
+        } else {
+          this.startOnlineHost(this.deps.getSelectedPresetId());
+        }
+      },
     });
 
     this.chatLobby = new ChatLobbyDirectory({
@@ -62,6 +79,7 @@ export class OnlineController {
       transport: this.transport,
       saveStore: this.deps.saveStore,
       localUser: { id: meta.clientId, name: meta.displayName },
+      appVersion: this.deps.appVersion || null,
       callbacks: {
         onNetStatus: () => {
           if (this.deps.isArenaActive()) this.deps.onRenderArena();
@@ -113,9 +131,21 @@ export class OnlineController {
           this.deps.onRenderArena();
         },
         onVersionMismatch: (remoteV, localV) => {
-          this.deps.onShowToast(
-            `Версия протокола соперника (v${remoteV}) не совпадает с вашей (v${localV}).`
+          this.deps.onShowUpdateBanner?.(
+            `Версия протокола соперника (v${remoteV}) не совпадает с вашей (v${localV}). Обновите игру.`
           );
+        },
+        onAppVersionMismatch: ({ localVersion, remoteVersion }) => {
+          this.deps.onShowUpdateBanner?.(
+            `Разные версии игры: у вас ${localVersion}, у соперника ${remoteVersion}. Обновите игру.`
+          );
+          this.deps.onShowToast(
+            `Несовпадение версий (${localVersion} ≠ ${remoteVersion}) — нажмите «Обновить»`
+          );
+        },
+        onServerFull: () => {
+          this.chatLobby.stopAdvertising();
+          this.deps.onShowToast('Онлайн-сервер переполнен (4029) — можно сыграть против AI');
         },
         onError: (msg) => this.deps.onShowToast(msg),
       },

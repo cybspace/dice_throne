@@ -13,12 +13,13 @@ import { PROTOCOL_VERSION } from './room-codec.js';
 
 export class SessionManager {
   /**
-   * @param {{ transport: object, saveStore: object, localUser: { id: string, name: string }, callbacks: object }} opts
+   * @param {{ transport: object, saveStore: object, localUser: { id: string, name: string }, appVersion?: string, callbacks: object }} opts
    */
-  constructor({ transport, saveStore, localUser, callbacks }) {
+  constructor({ transport, saveStore, localUser, appVersion = null, callbacks }) {
     this.transport = transport;
     this.saveStore = saveStore;
     this.localUser = localUser;
+    this.appVersion = appVersion ? String(appVersion) : null;
     this.cb = callbacks;
 
     this.room = null;
@@ -58,6 +59,8 @@ export class SessionManager {
     this.disconnectStartedAt = 0;
     this.netStatus = 'connecting';
     this.connectedRelays = 0;
+    this.serverFullReason = '';
+    this.appVersionMismatch = null;
     this.peerKnownSeq = 0;
     this.lastLocalAction = null; // { action, stateHash, sentAt }
     this._lastSyncReqAt = 0;
@@ -69,8 +72,17 @@ export class SessionManager {
     this._unsubStatus = this.transport.onStatus((info) => {
       this.netStatus = info.status;
       this.connectedRelays = info.connectedRelays || 0;
+      if (info.status === 'server_full') {
+        this.serverFullReason = info.reason || 'Server Full';
+        this._stopLoops();
+        this.cb.onNetStatus?.(info);
+        this.cb.onServerFull?.(info);
+        this._notifyLobby();
+        return;
+      }
+      this.serverFullReason = '';
       this.cb.onNetStatus?.(info);
-      if ((info.status === 'online' || info.status === 'local') && this.room) {
+      if ((info.status === 'online' || info.status === 'local') && this.room && !this.appVersionMismatch) {
         this._sendHello();
         if (this.engine) {
           this._sendPing();
@@ -311,6 +323,8 @@ export class SessionManager {
     this.briefingReady = [false, false];
     this.lastPeerSeen = 0;
     this.disconnectStartedAt = 0;
+    this.serverFullReason = '';
+    this.appVersionMismatch = null;
     this.peerKnownSeq = 0;
     this.lastLocalAction = null;
     this._lastSyncReqAt = 0;
@@ -453,8 +467,24 @@ export class SessionManager {
     this._send('HELLO', {
       user: this.localUser,
       role: this.role,
+      appVersion: this.appVersion,
       seedCommit: this.localSeedCommit ? this.localSeedCommit.hash : null,
     });
+  }
+
+  _reportAppVersionMismatch(remoteVersion) {
+    if (!this.appVersion || !remoteVersion || remoteVersion === this.appVersion) return false;
+    const prev = this.appVersionMismatch;
+    this.appVersionMismatch = {
+      localVersion: this.appVersion,
+      remoteVersion: String(remoteVersion),
+    };
+    this._stopLoops();
+    if (!prev || prev.remoteVersion !== this.appVersionMismatch.remoteVersion) {
+      this.cb.onAppVersionMismatch?.(this.appVersionMismatch);
+      this._notifyLobby();
+    }
+    return true;
   }
 
   async _onEnvelope(env) {
@@ -483,6 +513,10 @@ export class SessionManager {
       this._handleHello(payload);
     } else if (kind === 'JOIN_ACCEPT') {
       await this._handleJoinAccept(payload);
+    } else if (kind === 'VERSION_MISMATCH') {
+      if (!payload.targetUserId || payload.targetUserId === this.localUser.id) {
+        this._reportAppVersionMismatch(payload.remoteVersion || payload.appVersion);
+      }
     } else if (kind === 'SEED_COMMIT') {
       await this._handleSeedCommit(payload);
     } else if (kind === 'SEED_REVEAL') {
@@ -583,12 +617,23 @@ export class SessionManager {
     const incomingUser = payload.user;
     if (!incomingUser || !incomingUser.id) return;
 
+    if (this.appVersion && payload.appVersion && payload.appVersion !== this.appVersion) {
+      this._send('VERSION_MISMATCH', {
+        targetUserId: incomingUser.id,
+        remoteVersion: this.appVersion,
+        peerVersion: payload.appVersion,
+      });
+      this._reportAppVersionMismatch(payload.appVersion);
+      return;
+    }
+
     if (this.role === 'P1') {
       if (this.playersMeta[1]?.id === incomingUser.id) {
         this.lastPeerSeen = Date.now();
         this._send('JOIN_ACCEPT', {
           targetUserId: incomingUser.id,
           assignedRole: 'P2',
+          appVersion: this.appVersion,
           playersMeta: this.playersMeta,
           seedCommit: this.localSeedCommit ? this.localSeedCommit.hash : null,
         });
@@ -605,6 +650,7 @@ export class SessionManager {
         this._send('JOIN_ACCEPT', {
           targetUserId: incomingUser.id,
           assignedRole: 'P2',
+          appVersion: this.appVersion,
           playersMeta: this.playersMeta,
           seedCommit: this.localSeedCommit ? this.localSeedCommit.hash : null,
         });
@@ -616,6 +662,7 @@ export class SessionManager {
         this._send('JOIN_ACCEPT', {
           targetUserId: incomingUser.id,
           assignedRole: 'Spectator',
+          appVersion: this.appVersion,
           playersMeta: this.playersMeta,
         });
         if (this.engine) this._sendSyncState();
@@ -629,6 +676,10 @@ export class SessionManager {
 
   async _handleJoinAccept(payload) {
     if (payload.targetUserId !== this.localUser.id) return;
+    if (this.appVersion && payload.appVersion && payload.appVersion !== this.appVersion) {
+      this._reportAppVersionMismatch(payload.appVersion);
+      return;
+    }
     if (payload.playersMeta) {
       this.playersMeta = payload.playersMeta;
     }
@@ -1069,6 +1120,8 @@ export class SessionManager {
       remoteHeroCommitted: Boolean(this.remoteHeroCommit),
       netStatus: this.netStatus,
       connectedRelays: this.connectedRelays,
+      serverFullReason: this.serverFullReason,
+      appVersionMismatch: this.appVersionMismatch,
     });
   }
 }

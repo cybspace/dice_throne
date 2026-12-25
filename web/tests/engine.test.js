@@ -22,7 +22,11 @@ import { createRoomSpec, decodeRoomToken, encodeRoomToken } from '../js/net/room
 import { RoomCrypto } from '../js/net/crypto-room.js';
 import { SessionManager } from '../js/net/session-manager.js';
 import { ChatLobbyDirectory, deriveChatLobbyChannel } from '../js/net/chat-lobby.js';
-import { parseMqttStream } from '../js/net/transport-wss.js';
+import {
+  WssMultiRelayTransport,
+  WS_CLOSE_SERVER_FULL,
+  parseMqttStream,
+} from '../js/net/transport-wss.js';
 
 const results = [];
 
@@ -880,6 +884,236 @@ export async function runAllTests() {
     assertEq(res.packets[0].type, 'SUBACK', 'First frame is SUBACK');
     assertEq(res.packets[1].type, 'PINGRESP', 'Second frame is PINGRESP');
     assertEq(res.remaining.length, 0, 'No trailing bytes');
+  });
+
+  // 16. SessionManager APP_VERSION mismatch detection during HELLO/JOIN_ACCEPT handshake
+  await test('SessionManager detects APP_VERSION mismatch during handshake and blocks match start', async () => {
+    const spec = createRoomSpec('classic');
+    const peers = [];
+    const makeBusTransport = () => {
+      const msgListeners = new Set();
+      const statusListeners = new Set();
+      let crypto = null;
+      const t = {
+        onMessage(cb) {
+          msgListeners.add(cb);
+          return () => msgListeners.delete(cb);
+        },
+        onStatus(cb) {
+          statusListeners.add(cb);
+          return () => statusListeners.delete(cb);
+        },
+        async connect(r) {
+          crypto = new RoomCrypto(r.roomKeyHex);
+          for (const cb of statusListeners) cb({ status: 'online', connectedRelays: 1 });
+        },
+        async send(env) {
+          const cipher = await crypto.encrypt(env);
+          queueMicrotask(async () => {
+            for (const p of peers) {
+              const dec = await p.crypto.decrypt(cipher);
+              if (dec && dec.roomId === spec.roomId) {
+                for (const cb of p.msgListeners) cb(dec);
+              }
+            }
+          });
+        },
+        close() {},
+        get crypto() {
+          return crypto;
+        },
+        msgListeners,
+      };
+      peers.push(t);
+      return t;
+    };
+
+    const memStore = {
+      saveMatch() {},
+      loadMatch() {
+        return null;
+      },
+    };
+    const p1Mismatches = [];
+    const p2Mismatches = [];
+
+    const s1 = new SessionManager({
+      transport: makeBusTransport(),
+      saveStore: memStore,
+      localUser: { id: 'p1_ver', name: 'Host' },
+      appVersion: 'v0.7.11',
+      callbacks: {
+        onAppVersionMismatch: (info) => p1Mismatches.push(info),
+      },
+    });
+    const s2 = new SessionManager({
+      transport: makeBusTransport(),
+      saveStore: memStore,
+      localUser: { id: 'p2_ver', name: 'Guest' },
+      appVersion: 'v0.7.99',
+      callbacks: {
+        onAppVersionMismatch: (info) => p2Mismatches.push(info),
+      },
+    });
+
+    try {
+      await s1.hostRoom(spec);
+      await s2.joinRoom(spec);
+      const deadline = Date.now() + 1500;
+      while ((p1Mismatches.length === 0 || p2Mismatches.length === 0) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assertEq(p1Mismatches.length, 1, 'P1 received APP_VERSION mismatch callback');
+      assertEq(p2Mismatches.length, 1, 'P2 received APP_VERSION mismatch callback');
+      assertEq(p1Mismatches[0].remoteVersion, 'v0.7.99', 'P1 saw P2 remote version');
+      assertEq(p2Mismatches[0].remoteVersion, 'v0.7.11', 'P2 saw P1 remote version');
+      assertEq(s1.matchSeed, null, 'P1 did not derive matchSeed on version mismatch');
+      assertEq(s2.matchSeed, null, 'P2 did not derive matchSeed on version mismatch');
+    } finally {
+      s1.leaveRoom();
+      s2.leaveRoom();
+    }
+  });
+
+  // 17. WssMultiRelayTransport flood/oversize guard before AES-GCM decrypt & corrupt MQTT frame guard
+  await test('WssMultiRelayTransport enforces payload size limit & rate-limit before AES-GCM decrypt', async () => {
+    // Huge MQTT Remaining Length (> 256 KB) must be rejected immediately by parser
+    const hugeFrame = new Uint8Array([0x30, 0x80, 0x80, 0x20, 0x00, 0x01, 0x61]); // remLen = 524288
+    const parsedHuge = parseMqttStream(hugeFrame);
+    assertEq(parsedHuge.packets.length, 0, 'Oversized MQTT frame produced 0 packets');
+    assertEq(parsedHuge.remaining.length, 0, 'Oversized MQTT frame discarded cleanly');
+
+    const transport = new WssMultiRelayTransport({
+      relays: [],
+      maxPayloadBytes: 64,
+      rateLimitMax: 3,
+      rateLimitWindowMs: 5000,
+    });
+    transport.closed = false;
+    transport.roomId = 'room_guard';
+    let decryptCalls = 0;
+    transport.crypto = {
+      async decrypt(raw) {
+        decryptCalls += 1;
+        return { roomId: 'room_guard', senderId: 'peer', msgId: raw };
+      },
+    };
+    const delivered = [];
+    transport.onMessage((env) => delivered.push(env));
+
+    // Oversize payload dropped BEFORE decrypt
+    await transport._handleEncryptedPayload('x'.repeat(65));
+    assertEq(decryptCalls, 0, 'Oversize payload never reached AES-GCM decrypt');
+    assertEq(transport.droppedOversizeCount, 1, 'Oversize drop counter incremented');
+
+    // Duplicate ciphertext across relays does NOT consume rate limit or decrypt twice
+    await transport._handleEncryptedPayload('pkt_1');
+    await transport._handleEncryptedPayload('pkt_1');
+    await transport._handleEncryptedPayload('pkt_1');
+    assertEq(decryptCalls, 1, 'Duplicate raw ciphertext decrypted only once');
+
+    // Unique packets up to rateLimitMax (3) pass; 4th & 5th are rate-limited BEFORE decrypt
+    await transport._handleEncryptedPayload('pkt_2');
+    await transport._handleEncryptedPayload('pkt_3');
+    await transport._handleEncryptedPayload('pkt_4');
+    await transport._handleEncryptedPayload('pkt_5');
+    assertEq(decryptCalls, 3, 'Rate limit stopped excess packets before decrypt');
+    assertEq(delivered.length, 3, 'Only 3 envelopes delivered');
+    assertEq(transport.droppedRateLimitCount, 2, '2 flood packets dropped by rate limit');
+    transport.close();
+  });
+
+  // 18. ChatLobbyDirectory caps tables per host and globally against fake table spam
+  await test('ChatLobbyDirectory enforces 1 table per host and global maxTables cap', async () => {
+    let onMsg = null;
+    const mockTransport = {
+      onMessage(cb) {
+        onMsg = cb;
+        return () => {};
+      },
+      onStatus() {
+        return () => {};
+      },
+      async connect() {},
+      async send() {},
+      close() {},
+    };
+    const dir = new ChatLobbyDirectory({
+      transport: mockTransport,
+      localUser: { id: 'viewer', name: 'Viewer' },
+      maxTables: 3,
+    });
+    await dir.start('spam_chat_group');
+    const roomId = dir.channel.roomId;
+
+    // Single spammer sending 5 different rooms -> only latest 1 kept
+    for (let i = 0; i < 5; i++) {
+      const spec = createRoomSpec('classic');
+      onMsg({
+        roomId,
+        senderId: 'spammer_1',
+        msgId: `s_${i}`,
+        type: 'TABLE_ADVERT',
+        table: { roomId: spec.roomId, token: spec.token, hostId: 'spammer_1', hostName: 'Spammer' },
+      });
+    }
+    assertEq(dir.getTables().length, 1, 'Single host limited to 1 open table');
+
+    // 4 distinct hosts -> global maxTables=3 caps total and protects existing tables
+    for (let h = 2; h <= 5; h++) {
+      const spec = createRoomSpec('blitz');
+      onMsg({
+        roomId,
+        senderId: `host_${h}`,
+        msgId: `h_${h}`,
+        type: 'TABLE_ADVERT',
+        table: { roomId: spec.roomId, token: spec.token, hostId: `host_${h}`, hostName: `Host ${h}` },
+      });
+    }
+    assertEq(dir.getTables().length, 3, 'Directory capped at maxTables=3');
+    assertEq(dir.droppedSpamTablesCount, 2, '2 excess fake tables rejected');
+    dir.stop();
+  });
+
+  // 19. WssMultiRelayTransport & SessionManager handle custom close code 4029 (Server Full)
+  await test('WssMultiRelayTransport stops reconnect backoff on 4029 Server Full and notifies SessionManager', () => {
+    const relay = { url: 'wss://duel.example/ws' };
+    const transport = new WssMultiRelayTransport({ relays: [relay] });
+    transport.closed = false;
+    transport.roomId = 'room_full';
+    const statuses = [];
+    transport.onStatus((info) => statuses.push(info));
+
+    let serverFullEvents = 0;
+    const session = new SessionManager({
+      transport,
+      saveStore: { saveMatch() {}, loadMatch() { return null; } },
+      localUser: { id: 'u_full', name: 'Duelist' },
+      callbacks: {
+        onServerFull: () => {
+          serverFullEvents += 1;
+        },
+      },
+    });
+
+    const fakeEntry = {
+      ws: { close() {} },
+      ready: false,
+      relay,
+      openedAt: Date.now(),
+      lastRxAt: Date.now(),
+      awaitingPongSince: 0,
+      rxBuf: new Uint8Array(0),
+    };
+    transport.sockets.set(relay.url, fakeEntry);
+    transport._handleRelayClose(relay, fakeEntry, { code: WS_CLOSE_SERVER_FULL, reason: 'Server Full' });
+
+    assertEq(transport.serverFull, true, 'Transport flagged serverFull');
+    assertEq(transport.reconnectTimers.size, 0, 'No reconnect backoff timer scheduled on 4029');
+    assertEq(statuses[statuses.length - 1].status, 'server_full', 'Emitted server_full status');
+    assertEq(statuses[statuses.length - 1].closeCode, 4029, 'Emitted closeCode 4029');
+    assertEq(serverFullEvents, 1, 'SessionManager fired onServerFull callback');
+    session.leaveRoom();
   });
 
   return results;

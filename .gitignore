@@ -1,5 +1,41 @@
+# Python & OS clutter
 __pycache__/
 *.py[cod]
 .DS_Store
 Thumbs.db
 desktop.ini
+*.tmp
+*.bak
+*.log
+
+# Local notes, drafts & secrets (never commit via ship.py)
+notes/
+scratch/
+*.local.md
+*.notes.md
+NOTES*.md
+TODO.local*
+.env
+.env.*
+*.pem
+*.key
+
+# Heavy raw art & audio sources (> 1 MB originals stay local)
+art_raw/
+raw_assets/
+assets_src/
+*.psd
+*.xcf
+*.ai
+*.eps
+*.tif
+*.tiff
+*.bmp
+*.raw
+*.png.orig
+*_logo.jpeg
+*_logo.jpg
+*_logo.png
+*_raw.*
+*_source.*
+Bone&Ash_tg_bot_logo.jpeg

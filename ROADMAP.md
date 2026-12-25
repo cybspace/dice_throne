@@ -1,18 +1,8 @@
 # ROADMAP.md — Дорожная карта `DICE THRONE: ДУЭЛИ`
 
-> **Текущая версия:** `v0.7.11` · **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [GEMINI.md](./GEMINI.md)
+> **Текущая версия:** `v0.7.12` · **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [GEMINI.md](./GEMINI.md)
 >
 > Здесь ведутся **только нереализованные задачи** будущих релизов. Всё реализованное описано в [GAME_DESIGN.md](./GAME_DESIGN.md) и [ARCHITECTURE.md](./ARCHITECTURE.md). Когда все пункты будут выполнены, список очищается.
-
----
-
-## P0 — Системная защита клиента, протокола и репозитория
-
-- [ ] **Проверка `APP_VERSION` при онлайн-хендшейке (`session-manager.js`, `app.js`):** передавать версию клиента (или хэш баланса) в `HELLO`/`JOIN_ACCEPT`; при расхождении версий показывать плашку обновления с кнопкой `forceHardRefresh()` вместо скрытого `stateHash`-рассинхрона.
-- [ ] **Клиентская защита от флуда и битых пакетов (`transport-wss.js`, `chat-lobby.js`):** лимит размера входящего пакета и `rate-limit` до `AES-GCM decrypt`, ограничение числа записей в `ChatLobbyDirectory` для защиты от спама фейковыми столами.
-- [ ] **Гигиена Git и верификатора (`.gitignore`, `tests/verify_project.py`):** исключить случайную заливку локальных заметок и тяжёлых исходников арта (`> 1 МБ`) через `scripts/ship.py` (`git add -A`); добавить в `verify_project.py` проверку размера файлов и (после ребрендинга) запрет устаревших бренд-строк.
-- [ ] **Обработка отказа сервера (`4029 Server Full`) в транспорте (`transport-wss.js`, `app.js`):** различать кастомный код перегрузки (не уходить в бесконечный reconnect-backoff), показывать плашку переполнения и предлагать `Против AI`.
-- [ ] **Декомпозиция монолитных файлов (`styles.css`, `app.js`, `scene-renderer.js`):** отдельным коммитом чистого рефакторинга разбить `styles.css` на 4 CSS-модуля (`base.css`, `home-lobby.css`, `arena.css`, `modals.css`) с автосканом `web/css/*.css` в `bump_version.py`/`verify_project.py`, вынести из `app.js` контроллеры `showcase-controller.js` и `online-controller.js`, а из `scene-renderer.js` — `dice-renderer.js` (с обновлением `PRECACHE_ASSETS` и `importmap`).
 
 ---
 
