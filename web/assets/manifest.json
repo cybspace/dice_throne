@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "appVersion": "v0.7.13",
+  "appVersion": "v0.7.14",
   "budgetKb": 1024,
   "preload": [
     {
@@ -47,6 +47,16 @@
       "id": "arena-crypt",
       "type": "image",
       "path": "./assets/art/arena_crypt.jpg"
+    },
+    {
+      "id": "home-bg",
+      "type": "image",
+      "path": "./assets/art/home_bg.jpg"
+    },
+    {
+      "id": "home-emblem",
+      "type": "image",
+      "path": "./assets/art/home_emblem.jpg"
     }
   ],
   "lazy": [
