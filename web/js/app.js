@@ -27,7 +27,7 @@ import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.12';
+const APP_VERSION = 'v0.7.13';
 
 class DiceThroneApp {
   constructor() {
@@ -527,7 +527,7 @@ class DiceThroneApp {
       el.classList.toggle('active', k === name);
     });
     if (name !== 'arena') {
-      this.sfx.setAmbient('tavern');
+      this.sfx.setAmbient('home');
     }
     if (name === 'home') {
       this.online.onHomeShown();

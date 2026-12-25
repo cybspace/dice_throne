@@ -1,6 +1,6 @@
 # GEMINI.md — Навигатор и правила работы
 
-> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Версия:** `v0.7.12`
+> **Проект:** `DICE THRONE: ДУЭЛИ` («Трон кубов») · **Версия:** `v0.7.13`
 > **Документация (SSOT):** [GAME_DESIGN.md](./GAME_DESIGN.md) (правила, баланс, UX) · [ARCHITECTURE.md](./ARCHITECTURE.md) (контракты, сеть, SW, тесты) · [ROADMAP.md](./ROADMAP.md) (бэклог) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg) (эталон визуала, не удалять)
 
 ---

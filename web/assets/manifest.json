@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "appVersion": "v0.7.12",
+  "appVersion": "v0.7.13",
   "budgetKb": 1024,
   "preload": [
     {
@@ -323,6 +323,11 @@
   ],
   "streamBudgetKb": 960,
   "stream": [
+    {
+      "id": "bgm-bard-lute",
+      "type": "audio",
+      "path": "./assets/audio/bgm_bard_lute.mp3"
+    },
     {
       "id": "bgm-crypt-cathedral",
       "type": "audio",

@@ -67,6 +67,7 @@ const HERO_SKILLS = {
 };
 
 const BGM_URLS = {
+  home: './assets/audio/bgm_bard_lute.mp3',
   tavern: './assets/audio/bgm_tavern_hearth.mp3',
   forge: './assets/audio/bgm_forge_embers.mp3',
   crypt: './assets/audio/bgm_crypt_cathedral.mp3',
@@ -118,11 +119,11 @@ export class SoundEngine {
   /**
    * Select ambient loop for the active screen/arena.
    * Maps 'cathedral' and 'crypt' to the shared gothic loop.
-   * @param {'tavern'|'forge'|'cathedral'|'crypt'|null} arenaId
+   * @param {'home'|'tavern'|'forge'|'cathedral'|'crypt'|null} arenaId
    */
   setAmbient(arenaId) {
     let key = null;
-    if (arenaId === 'tavern' || arenaId === 'forge') key = arenaId;
+    if (arenaId === 'home' || arenaId === 'tavern' || arenaId === 'forge') key = arenaId;
     else if (arenaId === 'cathedral' || arenaId === 'crypt') key = 'crypt';
 
     this._desiredAmbientKey = key;
