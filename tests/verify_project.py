@@ -49,7 +49,10 @@ def check_versions() -> None:
     ver_num = ver.lstrip("v")
 
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    for asset in ("tokens.css", "styles.css", "app.js"):
+    css_assets = sorted(f.name for f in (WEB / "css").glob("*.css"))
+    if not css_assets:
+        fail("No CSS files found under web/css/")
+    for asset in (*css_assets, "app.js"):
         if f"{asset}?v={ver_num}" not in html:
             fail(f"web/index.html missing ?v={ver_num} on {asset}")
     if f'id="home-version">{ver}<' not in html:

@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Техническая архитектура `DICE THRONE: ДУЭЛИ`
 
-> **Актуальная версия:** `v0.7.10` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA
+> **Актуальная версия:** `v0.7.11` · **Стек:** Zero-Build Vanilla ES2022 + Telegram Mini App + Offline PWA
 > **Связанные документы:** [GAME_DESIGN.md](./GAME_DESIGN.md) · [ROADMAP.md](./ROADMAP.md) · [GEMINI.md](./GEMINI.md) · [2_dark_grimoire_v2.jpg](./2_dark_grimoire_v2.jpg)
 
 ---

@@ -44,7 +44,8 @@ def bump(ver: str) -> None:
     # 2. web/index.html (CSS/JS query params, #home-version, and complete importmap)
     html_path = WEB / "index.html"
     html = html_path.read_text(encoding="utf-8")
-    for asset in ("tokens.css", "styles.css", "app.js"):
+    css_assets = sorted(f.name for f in (WEB / "css").glob("*.css"))
+    for asset in (*css_assets, "app.js"):
         html = re.sub(
             rf"({re.escape(asset)}\?v=)\d+\.\d+\.\d+",
             rf"\g<1>{ver_num}",

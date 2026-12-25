@@ -9,8 +9,8 @@
  * - Strict bypass for non-GET, external domains (telegram.org, WSS relays), and WebSockets.
  */
 
-const CACHE_NAME = 'dtl-code-v0.7.10';
-const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.10';
+const CACHE_NAME = 'dtl-code-v0.7.11';
+const ASSETS_CACHE_NAME = 'dtl-assets-v0.7.11';
 const NETWORK_TIMEOUT_MS = 4500;
 
 const VERSION_NUM = CACHE_NAME.replace(/^dtl-code-v/, '');
@@ -49,7 +49,10 @@ const PRECACHE_ASSETS = [
   './assets/audio/match_defeat.mp3',
   './icons/icon.svg',
   './css/tokens.css',
-  './css/styles.css',
+  './css/base.css',
+  './css/home-lobby.css',
+  './css/arena.css',
+  './css/modals.css',
   './js/app.js',
   './js/data/presets.js',
   './js/data/statuses.js',
@@ -69,12 +72,15 @@ const PRECACHE_ASSETS = [
   './js/net/transport-wss.js',
   './js/net/session-manager.js',
   './js/net/chat-lobby.js',
+  './js/render/dice-renderer.js',
   './js/render/particles.js',
   './js/render/scene-renderer.js',
   './js/audio/sfx.js',
   './js/ui/dom-utils.js',
   './js/ui/card-inspector.js',
   './js/ui/duel-lobby.js',
+  './js/ui/online-controller.js',
+  './js/ui/showcase-controller.js',
   './js/ui/tutorial.js',
   './js/platform/telegram.js',
   './js/storage/save-store.js',

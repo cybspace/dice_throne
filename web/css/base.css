@@ -1,0 +1,210 @@
+/* DICE THRONE: ДУЭЛИ — Dark Grimoire & Inked Gothic + Real 3D Spinning Bone Dice */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-void);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.25;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.ico {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.14em;
+  flex-shrink: 0;
+}
+
+/* Main Portrait App Shell — Soot & Cross-Hatched Gothic Vignette */
+#app-shell {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  min-width: 0;
+  height: 100dvh;
+  margin: 0 auto;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 24%, rgba(199, 154, 78, 0.1), transparent 58%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(0, 0, 0, 0.16) 0px,
+      rgba(0, 0, 0, 0.16) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, #171312 0%, #100d0d 55%, #0c0a0a 100%);
+  border-left: 2px solid #2b231e;
+  border-right: 2px solid #2b231e;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--tg-safe-top);
+  padding-bottom: var(--tg-safe-bottom);
+}
+
+#fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.screen {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: none;
+  flex-direction: column;
+}
+
+.screen.active { display: flex; }
+
+/* Update Banner & Toast */
+.update-banner {
+  position: absolute;
+  top: calc(var(--tg-safe-top) + 8px);
+  left: 10px;
+  right: 10px;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: #221b18;
+  border: 2px solid var(--gold-main);
+  box-shadow: var(--shadow-heavy);
+  font-size: 12px;
+}
+
+.update-banner.visible { display: flex; }
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--tg-safe-bottom) + 64px);
+  transform: translateX(-50%) translateY(12px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 95;
+  max-width: 90%;
+  padding: 7px 14px;
+  border-radius: 6px;
+  background: #1d1715;
+  border: 2px solid var(--gold-main);
+  color: var(--gold-bright);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.8);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* =================== FORGED GOTHIC BUTTONS =================== */
+.btn {
+  appearance: none;
+  border: 2px solid #0e0b0a;
+  box-shadow: inset 0 0 0 1.5px rgba(199, 154, 78, 0.35), 0 4px 10px rgba(0, 0, 0, 0.65);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #342d29 0%, #201b18 100%);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: 13px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:active:not(:disabled) { transform: scale(0.975); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+/* Signature Blood-Crimson & Iron-Gold Roll Button from 2_dark_grimoire_v2.jpg */
+.btn-grimoire {
+  background: linear-gradient(180deg, #9f2922 0%, #6d1814 55%, #4a0f0d 100%);
+  border: 2px solid #120b0a;
+  box-shadow:
+    inset 0 0 0 1.5px #d49b54,
+    0 0 18px rgba(217, 68, 42, 0.42),
+    0 6px 14px rgba(0, 0, 0, 0.78);
+  color: #f6e7c8;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.9);
+}
+
+.btn-jade {
+  background: linear-gradient(180deg, #218c5f 0%, #13543a 100%);
+  border: 2px solid #0c1f17;
+  box-shadow: inset 0 0 0 1.5px #57e6a0, 0 0 16px rgba(73, 226, 149, 0.35);
+  color: #f2fff8;
+  font-family: var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.btn-bronze {
+  background: linear-gradient(180deg, #4b3d30 0%, #2d241d 100%);
+  border: 2px solid #120d0a;
+  box-shadow: inset 0 0 0 1.5px rgba(199, 154, 78, 0.5);
+  color: #ebd7b2;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.btn-amber {
+  background: linear-gradient(180deg, #c98834 0%, #8b5418 100%);
+  border: 2px solid #140e0a;
+  box-shadow: inset 0 0 0 1.5px #f2cf83;
+  color: #fff8e8;
+  text-transform: uppercase;
+}
+
+.btn-crimson {
+  background: linear-gradient(180deg, #a62424 0%, #6b1414 100%);
+  border: 2px solid #140b0b;
+  box-shadow: inset 0 0 0 1.5px #e37979;
+  color: #fff4f4;
+}
+
+.btn-ghost {
+  background: linear-gradient(180deg, #2c2623 0%, #1c1816 100%);
+  color: var(--ink-primary);
+}
+
+.btn-sm {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+}

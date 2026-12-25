@@ -14,21 +14,20 @@ import { evaluateSkills } from './engine/combo-matcher.js';
 import { GameEngine } from './engine/game-engine.js';
 import { decideAiAction } from './engine/ai-bot.js';
 import { TurnTimer } from './engine/clock.js';
-import { createRoomSpec, decodeRoomToken } from './net/room-codec.js';
-import { WssMultiRelayTransport } from './net/transport-wss.js';
-import { SessionManager } from './net/session-manager.js';
-import { ChatLobbyDirectory } from './net/chat-lobby.js';
+import { decodeRoomToken } from './net/room-codec.js';
 import { ParticleFX } from './render/particles.js';
 import { SceneRenderer } from './render/scene-renderer.js';
 import { SoundEngine } from './audio/sfx.js';
 import { CardInspector } from './ui/card-inspector.js';
-import { DuelLobbyUI, renderHeroCardMarkup } from './ui/duel-lobby.js';
+import { renderHeroCardMarkup } from './ui/duel-lobby.js';
 import { InteractiveTutorial } from './ui/tutorial.js';
+import { ShowcaseController } from './ui/showcase-controller.js';
+import { OnlineController } from './ui/online-controller.js';
 import { escapeHtml } from './ui/dom-utils.js';
 import { TelegramBridge } from './platform/telegram.js';
 import { SaveStore } from './storage/save-store.js';
 
-const APP_VERSION = 'v0.7.10';
+const APP_VERSION = 'v0.7.11';
 
 class DiceThroneApp {
   constructor() {
@@ -44,10 +43,6 @@ class DiceThroneApp {
     this.tutorial = new InteractiveTutorial({ onClick: () => this.sfx.playClick() });
     this.turnTimer = new TurnTimer();
     this.briefingActive = false;
-    this.waitingForPeerBriefing = false;
-    this.briefingStartedAt = 0;
-    this.briefingWaitInterval = null;
-    this.briefingWaitRemainingSec = 0;
 
     this.mode = null; // 'ai' | 'hotseat' | 'online'
     this.selectedPresetId = this.meta.presetId || 'classic';
@@ -66,26 +61,8 @@ class DiceThroneApp {
     this.toastTimer = null;
     this.spellBannerTimer = null;
     this.lastCombatAt = 0;
-    this.cardShowcase = null;
-    this.defenseShowcase = null;
-    this.evasionShowcase = null;
-    this._pendingDefenseShowcase = null;
-    this._pendingEvasionShowcase = null;
-    this.showcaseTimer = null;
-    this.evasionRevealTimer = null;
-    this.showcaseUntil = 0;
-    this._restartTimerAfterShowcases = false;
-    this.dotQueue = [];
-    this.dotTimer = null;
-    this.dotPlaybackActive = false;
-    this.visualStateOverride = null;
-    this.activeDotBanner = null;
-    this._restartTimerAfterDots = false;
-    this._hotseatTurnToastAfterDots = null;
-    this._pendingMatchEndState = null;
     this.pendingSwUpdate = false;
     this.reloadingSw = false;
-    this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
 
     this.screens = {
       home: document.getElementById('screen-home'),
@@ -139,8 +116,8 @@ class DiceThroneApp {
       onToggleHold: (held, locked) => {
         this.sfx.playHold(locked);
         this.tg.haptic('light');
-        if (this.mode === 'online' && this.session) {
-          this.session.sendPreviewHold(held);
+        if (this.mode === 'online') {
+          this.online.sendPreviewHold(held);
         }
         this.renderArena();
       },
@@ -191,7 +168,7 @@ class DiceThroneApp {
       onClearUnreadChat: () => {
         this.unreadChat = 0;
       },
-      onDismissShowcase: () => this._dismissShowcases(),
+      onDismissShowcase: () => this.showcases.dismissShowcases(),
       onOpenSettings: () => {
         this.sfx.playClick();
         this.renderer.closeEmoteBar();
@@ -199,36 +176,62 @@ class DiceThroneApp {
       },
     });
 
-    this.lobbyUI = new DuelLobbyUI({
-      onShare: () => {
-        this.sfx.playClick();
-        this.handleShareRoom();
-      },
-      onCopyToken: () => {
-        this.sfx.playClick();
-        this.handleCopyToken();
-      },
-      onLeave: () => {
-        this.sfx.playClick();
-        this.goHome();
-      },
-      onPickHero: (heroId) => {
-        this.sfx.playClick();
-        this.tg.haptic('light');
-        this.session?.pickHero(heroId);
-      },
-      onCreateOwnTable: () => {
-        this.sfx.playClick();
-        this.startOnlineHost();
-      },
+    this.showcases = new ShowcaseController({
+      getEngine: () => this.engine,
+      getPerspective: (state) => this._currentPerspective(state),
+      renderer: this.renderer,
+      fx: this.fx,
+      sfx: this.sfx,
+      tg: this.tg,
+      onStopClock: () => this._stopClock(),
+      onClearAiTimer: () => clearTimeout(this.aiTimer),
+      onRestartPhaseTimer: () => this._restartPhaseTimer(),
+      onRenderArena: () => this.renderArena(),
+      onScheduleAi: () => this._scheduleAiIfNeeded(),
+      onShowToast: (text) => this.showToast(text),
+      onPlayCombatImpact: (payload, state) => this._playCombatImpact(payload, state),
+      onHandleMatchEnd: (state) => this._handleMatchEnd(state),
     });
 
-    this.transport = new WssMultiRelayTransport();
-    this.session = null;
-    this.chatInstance = null;
-    this.chatLobby = new ChatLobbyDirectory({
-      localUser: { id: this.meta.clientId, name: this.meta.displayName },
-      onUpdate: (tables, status) => this._renderChatTables(tables, status),
+    this.online = new OnlineController({
+      els: this.els,
+      saveStore: this.saveStore,
+      getMeta: () => this.meta,
+      getSelectedPresetId: () => this.selectedPresetId,
+      getEngine: () => this.engine,
+      getLocalActor: () => this.localActor,
+      isSpectator: () => this.isSpectator,
+      isArenaActive: () => this.screens.arena.classList.contains('active'),
+      isBriefingActive: () => this.briefingActive,
+      tg: this.tg,
+      sfx: this.sfx,
+      renderer: this.renderer,
+      onEnterOnlineMode: () => {
+        this.mode = 'online';
+        this.unreadChat = 0;
+      },
+      onEngineReady: (engine, meta) => {
+        this.localActor = meta.localActor ?? 0;
+        this.isSpectator = meta.role === 'Spectator';
+        this.playerNames = [
+          meta.playersMeta[0]?.name || 'Игрок 1',
+          meta.playersMeta[1]?.name || 'Игрок 2',
+        ];
+        this._attachEngine(engine);
+      },
+      onRemoteChatMessage: (msg) => {
+        if (!this.renderer.isEmoteBarOpen()) {
+          this.unreadChat += 1;
+        }
+        this.renderer.showSpeechBubble('right', msg.text);
+        this.renderArena();
+      },
+      onShowScreen: (name) => this.showScreen(name),
+      onLeaveRoom: () => this.goHome(),
+      onRenderArena: () => this.renderArena(),
+      onRestartPhaseTimer: () => this._restartPhaseTimer(),
+      onStopClock: () => this._stopClock(),
+      onShowToast: (text) => this.showToast(text),
     });
   }
 
@@ -260,7 +263,7 @@ class DiceThroneApp {
       onDeactivated: () => this.sfx.suspend(),
       onActivated: () => {
         this.sfx.unlock();
-        this.session?.handleResume();
+        this.online.handleResume();
       },
     });
 
@@ -268,13 +271,13 @@ class DiceThroneApp {
       this.meta.clientId = tgInfo.user.id;
       this.meta.displayName = tgInfo.user.name;
       this.saveStore.saveMeta(this.meta);
-      this.chatLobby.setLocalUser({ id: this.meta.clientId, name: this.meta.displayName });
+      this.online.setLocalUser({ id: this.meta.clientId, name: this.meta.displayName });
     }
-    this.chatInstance = tgInfo.chatInstance || null;
+    this.online.setChatInstance(tgInfo.chatInstance || null);
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.mode === 'online') {
-        this.session?.handleResume();
+        this.online.handleResume();
       }
     });
 
@@ -295,7 +298,7 @@ class DiceThroneApp {
       }
     });
 
-    this._initSessionManager();
+    this.online.initSessionManager();
     this._bindHomeEvents();
     this._registerServiceWorker();
     this._renderHomeMeta();
@@ -309,77 +312,6 @@ class DiceThroneApp {
     }
 
     this.showScreen('home');
-  }
-
-  _initSessionManager() {
-    this.session = new SessionManager({
-      transport: this.transport,
-      saveStore: this.saveStore,
-      localUser: { id: this.meta.clientId, name: this.meta.displayName },
-      callbacks: {
-        onNetStatus: () => {
-          if (this.screens.arena.classList.contains('active')) this.renderArena();
-        },
-        onLobbyUpdate: (info) => {
-          this.lobbyUI.render(info);
-          if (info.playersMeta?.[1]) {
-            this.chatLobby.stopAdvertising();
-          }
-        },
-        onEngineReady: (engine, meta) => {
-          this.localActor = meta.localActor ?? 0;
-          this.isSpectator = meta.role === 'Spectator';
-          this.playerNames = [
-            meta.playersMeta[0]?.name || 'Игрок 1',
-            meta.playersMeta[1]?.name || 'Игрок 2',
-          ];
-          this._attachEngine(engine);
-        },
-        onMatchLive: () => {
-          this.chatLobby.stop();
-          this.showScreen('arena');
-          this.renderArena();
-          this._clearPeerBriefingWait();
-          if (!this.isSpectator) {
-            this.session?.markBriefingReady?.();
-          }
-          this._restartPhaseTimer();
-        },
-        onBriefingState: (info) => {
-          if (info.bothReady) {
-            const wasWaiting = this.waitingForPeerBriefing;
-            this._clearPeerBriefingWait();
-            if (wasWaiting && !this.briefingActive) {
-              this._restartPhaseTimer();
-              this.showToast('Оба игрока готовы — дуэль началась!');
-              this.renderArena();
-            }
-          }
-        },
-        onPreviewHold: (actor, held) => {
-          if (actor !== this.localActor) {
-            this.renderer.setRemotePreviewHeld(held);
-            this.renderArena();
-          }
-        },
-        onChatMessage: (msg) => {
-          if (!this.renderer.isEmoteBarOpen()) {
-            this.unreadChat += 1;
-          }
-          this.renderer.showSpeechBubble('right', msg.text);
-          this.renderArena();
-        },
-        onPeerReconnectState: (info) => {
-          this.reconnectInfo = info;
-          this.els.btnClaimWin.style.display = info.canClaimWin ? 'inline-flex' : 'none';
-          this.renderArena();
-        },
-        onVersionMismatch: (remoteV, localV) => {
-          this.showToast(`Версия протокола соперника (v${remoteV}) не совпадает с вашей (v${localV}).`);
-        },
-        onError: (msg) => this.showToast(msg),
-      },
-    });
   }
 
   _bindHomeEvents() {
@@ -444,7 +376,7 @@ class DiceThroneApp {
     });
     this.els.btnClaimWin.addEventListener('click', () => {
       this.sfx.playClick();
-      this.session?.claimDisconnectWin();
+      this.online.claimDisconnectWin();
     });
 
     this.els.btnMenuSound.addEventListener('click', () => {
@@ -586,45 +518,6 @@ class DiceThroneApp {
     this.els.homeStats.textContent = `Побед: ${st.wins} · Поражений: ${st.losses}`;
   }
 
-  _renderChatTables(tables, status) {
-    const box = this.els.homeChatTables;
-    if (!box) return;
-    if (!this.chatInstance) {
-      box.style.display = 'none';
-      return;
-    }
-    box.style.display = 'flex';
-    if (this.els.homeChatTablesStatus) {
-      if (tables.length > 0) {
-        this.els.homeChatTablesStatus.textContent = `активных: ${tables.length}`;
-      } else if (status === 'online' || status === 'local') {
-        this.els.homeChatTablesStatus.textContent = 'онлайн';
-      } else {
-        this.els.homeChatTablesStatus.textContent = 'подключение...';
-      }
-    }
-    if (!this.els.homeChatTablesList) return;
-    if (!tables.length) {
-      this.els.homeChatTablesList.innerHTML =
-        '<div class="chat-tables-empty">Пока нет открытых столов — создайте дуэль выше.</div>';
-      return;
-    }
-    this.els.homeChatTablesList.innerHTML = tables
-      .map((t) => {
-        const preset = getPresetById(t.presetId);
-        return `
-          <div class="chat-table-row">
-            <div class="chat-table-meta">
-              <span class="chat-table-host">${escapeHtml(t.hostName)}</span>
-              <span class="chat-table-preset">${escapeHtml(preset.name)} · ${preset.hp} HP · ${preset.turnSeconds}с</span>
-            </div>
-            <button type="button" class="btn btn-amber btn-sm" data-join-table-token="${escapeHtml(t.token)}">Войти</button>
-          </div>
-        `;
-      })
-      .join('');
-  }
-
   showScreen(name) {
     Object.entries(this.screens).forEach(([k, el]) => {
       el.classList.toggle('active', k === name);
@@ -632,9 +525,8 @@ class DiceThroneApp {
     if (name !== 'arena') {
       this.sfx.setAmbient('tavern');
     }
-    if (name === 'home' && this.chatInstance) {
-      this._renderChatTables(this.chatLobby.getTables(), this.chatLobby.status);
-      this.chatLobby.start(this.chatInstance);
+    if (name === 'home') {
+      this.online.onHomeShown();
     }
     this.tg.setBackButton(name !== 'home', () => {
       if (this.tutorial.isOpen()) this.tutorial.close(true);
@@ -652,15 +544,11 @@ class DiceThroneApp {
   goHome() {
     clearTimeout(this.aiTimer);
     this._stopClock();
-    this._clearShowcases();
-    this._clearDotPlayback();
-    this._clearPeerBriefingWait();
+    this.showcases.clearAll();
     this.renderer.closeEmoteBar();
     this.briefingActive = false;
-    this.briefingStartedAt = 0;
     this.tutorial.close(false);
-    this.chatLobby.stopAdvertising();
-    this.session?.leaveRoom();
+    this.online.leaveRoom();
     if (this.unsubEngine) {
       this.unsubEngine();
       this.unsubEngine = null;
@@ -668,7 +556,6 @@ class DiceThroneApp {
     this.engine = null;
     this.mode = null;
     this.unreadChat = 0;
-    this.reconnectInfo = { visible: false, canClaimWin: false, text: '' };
     this.els.modalEnd.classList.remove('open');
     this.els.modalMenu.classList.remove('open');
     this._renderHomeMeta();
@@ -683,7 +570,7 @@ class DiceThroneApp {
   // =================== OFFLINE (AI / HOTSEAT) ===================
 
   startOfflinePick(mode) {
-    this.chatLobby.stop();
+    this.online.stopChatLobby();
     this.mode = mode;
     this.isSpectator = false;
     this.localActor = 0;
@@ -796,29 +683,29 @@ class DiceThroneApp {
     }
 
     this.briefingActive = true;
-    this.briefingStartedAt = Date.now();
-    this._clearPeerBriefingWait();
+    this.online.setBriefingStartedAt(Date.now());
+    this.online.clearPeerBriefingWait();
     this._stopClock();
     clearTimeout(this.aiTimer);
 
     const runNext = () => {
       if (!this.engine || !this.screens.arena.classList.contains('active')) {
         this.briefingActive = false;
-        this._clearPeerBriefingWait();
+        this.online.clearPeerBriefingWait();
         return;
       }
       const next = queue.shift();
       if (!next) {
         this.briefingActive = false;
-        if (this.mode === 'online' && this.session && !this.isSpectator) {
-          this.session.markBriefingReady();
-          if (!this.session.isBriefingBothReady()) {
-            this._startPeerBriefingWait();
+        if (this.mode === 'online' && !this.isSpectator) {
+          this.online.markBriefingReady();
+          if (!this.online.isBriefingBothReady()) {
+            this.online.startPeerBriefingWait();
             this.renderArena();
             return;
           }
         }
-        this._clearPeerBriefingWait();
+        this.online.clearPeerBriefingWait();
         this._restartPhaseTimer();
         this.renderArena();
         this._scheduleAiIfNeeded();
@@ -838,52 +725,7 @@ class DiceThroneApp {
   }
 
   _isBriefingPaused() {
-    return this.briefingActive || this.waitingForPeerBriefing;
-  }
-
-  _startPeerBriefingWait() {
-    clearInterval(this.briefingWaitInterval);
-    this.waitingForPeerBriefing = true;
-    if (!this.briefingStartedAt) this.briefingStartedAt = Date.now();
-    this._stopClock();
-
-    const updateWait = () => {
-      if (!this.waitingForPeerBriefing || !this.engine) {
-        this._clearPeerBriefingWait();
-        return;
-      }
-      const st = this.engine.getState();
-      if (st.seq > 2 || this.session?.isBriefingBothReady?.()) {
-        this._clearPeerBriefingWait();
-        this._restartPhaseTimer();
-        this.renderArena();
-        return;
-      }
-      const elapsedSec = Math.floor((Date.now() - this.briefingStartedAt) / 1000);
-      const displayRem = Math.max(0, 60 - elapsedSec);
-      this.briefingWaitRemainingSec = displayRem;
-
-      // Safety valve (60s briefing + 3s network grace) so a player never stalls if peer vanishes
-      if (elapsedSec >= 63) {
-        this._clearPeerBriefingWait();
-        this.session?.forceBriefingComplete?.();
-        this._restartPhaseTimer();
-        this.showToast('Время подготовки истекло — дуэль началась!');
-        this.renderArena();
-        return;
-      }
-      this.renderer.updateBriefingPauseTimer?.(displayRem);
-    };
-
-    updateWait();
-    this.briefingWaitInterval = setInterval(updateWait, 250);
-  }
-
-  _clearPeerBriefingWait() {
-    clearInterval(this.briefingWaitInterval);
-    this.briefingWaitInterval = null;
-    this.waitingForPeerBriefing = false;
-    this.briefingWaitRemainingSec = 0;
+    return this.briefingActive || this.online.waitingForPeerBriefing;
   }
 
   openHomeTutorial() {
@@ -917,43 +759,11 @@ class DiceThroneApp {
   // =================== ONLINE 1v1 ===================
 
   async startOnlineHost() {
-    this.mode = 'online';
-    this.unreadChat = 0;
-    const spec = createRoomSpec(this.selectedPresetId);
-    this.showScreen('lobby');
-    await this.session.hostRoom(spec);
-    if (this.chatInstance) {
-      await this.chatLobby.start(this.chatInstance);
-      this.chatLobby.startAdvertising(spec);
-    }
+    await this.online.startOnlineHost(this.selectedPresetId);
   }
 
   async joinOnlineRoom(spec) {
-    this.chatLobby.stop();
-    this.mode = 'online';
-    this.unreadChat = 0;
-    this.showScreen('lobby');
-    await this.session.joinRoom(spec);
-  }
-
-  async handleShareRoom() {
-    if (!this.session?.room) return;
-    const preset = getPresetById(this.session.room.presetId);
-    const res = await this.tg.shareChallenge(this.session.room.token, preset.name);
-    if (res.method === 'clipboard') {
-      this.showToast('Ссылка-вызов скопирована в буфер!');
-    }
-  }
-
-  async handleCopyToken() {
-    if (!this.session?.room) return;
-    const url = this.tg.buildInviteUrl(this.session.room.token);
-    try {
-      await navigator.clipboard.writeText(url);
-      this.showToast('Ссылка дуэли скопирована');
-    } catch {
-      this.showToast('Скопируйте код комнаты вручную');
-    }
+    await this.online.joinOnlineRoom(spec);
   }
 
   // =================== DRAWERS (BOOK / CARDS / CHAT / SETTINGS) ===================
@@ -995,7 +805,7 @@ class DiceThroneApp {
   sendLocalChat(text) {
     this.renderer.showSpeechBubble('left', text);
     if (this.mode === 'online') {
-      this.session?.sendChat(text);
+      this.online.sendChat(text);
     }
     this.renderArena();
   }
@@ -1022,357 +832,9 @@ class DiceThroneApp {
   _attachEngine(engine) {
     if (this.unsubEngine) this.unsubEngine();
     this.engine = engine;
-    this._clearShowcases();
-    this._clearDotPlayback();
+    this.showcases.clearAll();
     this.renderer.resetTurnSelection();
     this.unsubEngine = engine.subscribe((evt) => this._onEngineEvent(evt));
-  }
-
-  _clearDotPlayback() {
-    clearTimeout(this.dotTimer);
-    this.dotTimer = null;
-    this.dotQueue = [];
-    this.dotPlaybackActive = false;
-    this.visualStateOverride = null;
-    this.activeDotBanner = null;
-    this._restartTimerAfterDots = false;
-    this._hotseatTurnToastAfterDots = null;
-    this._pendingMatchEndState = null;
-  }
-
-  _enqueueUpkeepDot(payload) {
-    if (!this.dotPlaybackActive) {
-      this.dotPlaybackActive = true;
-      this._stopClock();
-      clearTimeout(this.aiTimer);
-      this.dotQueue.push(payload);
-      if (this._isEvasionBlockingTurn()) {
-        // Wait until the visible Evasion die finishes before ticking start-of-turn DoTs
-        return;
-      }
-      this.visualStateOverride = {
-        actor: payload.actor,
-        hp: payload.hpBefore,
-        statuses: payload.statusesBefore ? { ...payload.statusesBefore } : null,
-      };
-      this.activeDotBanner = null;
-      // Distinct pause after strike before start-of-turn DoT (Poison / Burn / Bleed) ticks
-      this.dotTimer = setTimeout(() => this._playNextDotTick(), 1150);
-    } else {
-      this.dotQueue.push(payload);
-    }
-  }
-
-  _playNextDotTick() {
-    if (!this.engine || !this.dotPlaybackActive) {
-      this._clearDotPlayback();
-      return;
-    }
-    const dot = this.dotQueue.shift();
-    if (!dot) {
-      this._finishDotPlayback();
-      return;
-    }
-
-    const state = this.engine.getState();
-    const persp = this._currentPerspective(state);
-    const targetX = dot.actor === persp ? 0.25 : 0.75;
-    const color =
-      dot.status === 'burn'
-        ? '#f97316'
-        : dot.status === 'poison'
-          ? '#4ade80'
-          : '#e03e4b';
-    const label =
-      dot.status === 'burn'
-        ? `-${dot.damage} ОЖОГ`
-        : dot.status === 'poison'
-          ? `-${dot.damage} ЯД`
-          : `-${dot.damage} КРОВ.`;
-    const banner =
-      dot.status === 'burn'
-        ? `НАЧАЛО ХОДА • ОЖОГ -${dot.damage} HP`
-        : dot.status === 'poison'
-          ? `НАЧАЛО ХОДА • ЯД -${dot.damage} HP`
-          : `НАЧАЛО ХОДА • КРОВОТЕЧЕНИЕ -${dot.damage} HP`;
-
-    this.visualStateOverride = {
-      actor: dot.actor,
-      hp: dot.hpAfter,
-      statuses: dot.statusesAfter ? { ...dot.statusesAfter } : null,
-    };
-    this.activeDotBanner = banner;
-    this.renderArena();
-
-    this.fx.burst(targetX, 0.14, color, 22);
-    this.fx.floatText(targetX, 0.16, label, color, false);
-    this.sfx.playDot(dot.status);
-    if (dot.damage > 0 && this.engine) {
-      const targetHeroId = this.engine.peekState()?.players?.[dot.actor]?.heroId;
-      if (targetHeroId) {
-        this.sfx.playHurt(targetHeroId, dot.hpAfter <= 0 ? 'ko' : 'light', 120);
-      }
-    }
-    this.tg.haptic('light');
-
-    if (this.dotQueue.length > 0) {
-      this.dotTimer = setTimeout(() => this._playNextDotTick(), 750);
-    } else {
-      this.dotTimer = setTimeout(() => this._finishDotPlayback(), 600);
-    }
-  }
-
-  _finishDotPlayback() {
-    const pendingEnd = this._pendingMatchEndState;
-    const restartTimer = this._restartTimerAfterDots;
-    const hotseatToast = this._hotseatTurnToastAfterDots;
-    this._clearDotPlayback();
-
-    if (pendingEnd) {
-      this._handleMatchEnd(pendingEnd);
-      this.renderArena();
-      return;
-    }
-    if (restartTimer) {
-      this._restartPhaseTimer();
-    }
-    if (hotseatToast) {
-      this.showToast(hotseatToast);
-    }
-    this.renderArena();
-    this._scheduleAiIfNeeded();
-  }
-
-  _clearShowcases() {
-    clearTimeout(this.showcaseTimer);
-    clearTimeout(this.evasionRevealTimer);
-    this.showcaseTimer = null;
-    this.evasionRevealTimer = null;
-    this.cardShowcase = null;
-    this.defenseShowcase = null;
-    this.evasionShowcase = null;
-    this._pendingDefenseShowcase = null;
-    this._pendingEvasionShowcase = null;
-    this.showcaseUntil = 0;
-    this._restartTimerAfterShowcases = false;
-    if (!this.dotPlaybackActive) {
-      this.visualStateOverride = null;
-    }
-  }
-
-  _isEvasionBlockingTurn() {
-    return Boolean(this.evasionShowcase || this._pendingEvasionShowcase);
-  }
-
-  _dismissShowcases() {
-    if (!this.cardShowcase && !this.defenseShowcase && !this.evasionShowcase) return;
-    if (this.cardShowcase && this._pendingDefenseShowcase) {
-      // Advance immediately from card showcase to defense showcase
-      clearTimeout(this.showcaseTimer);
-      this.cardShowcase = null;
-      const nextDef = this._pendingDefenseShowcase;
-      this._pendingDefenseShowcase = null;
-      this._activateDefenseShowcase(nextDef, this._pendingEvasionShowcase ? 1850 : 2800);
-      this.renderArena();
-      return;
-    }
-    if (this.cardShowcase && this._pendingEvasionShowcase) {
-      clearTimeout(this.showcaseTimer);
-      this.cardShowcase = null;
-      const nextEv = this._pendingEvasionShowcase;
-      this._pendingEvasionShowcase = null;
-      this._activateEvasionShowcase(nextEv);
-      return;
-    }
-    if (this.defenseShowcase && this._pendingEvasionShowcase) {
-      clearTimeout(this.showcaseTimer);
-      this.defenseShowcase = null;
-      const nextEv = this._pendingEvasionShowcase;
-      this._pendingEvasionShowcase = null;
-      this._activateEvasionShowcase(nextEv);
-      return;
-    }
-    if (this.evasionShowcase) {
-      this._finishEvasionShowcase();
-      return;
-    }
-    this._clearShowcases();
-    this.renderArena();
-    this._scheduleAiIfNeeded();
-  }
-
-  _activateCardShowcase(data, durationMs) {
-    clearTimeout(this.showcaseTimer);
-    this.defenseShowcase = null;
-    this.evasionShowcase = null;
-    this.cardShowcase = data;
-    this.showcaseUntil = Date.now() + durationMs;
-    this.showcaseTimer = setTimeout(() => {
-      this.cardShowcase = null;
-      if (this._pendingDefenseShowcase) {
-        const nextDef = this._pendingDefenseShowcase;
-        this._pendingDefenseShowcase = null;
-        this._activateDefenseShowcase(nextDef, this._pendingEvasionShowcase ? 1850 : 2800);
-      } else if (this._pendingEvasionShowcase) {
-        const nextEv = this._pendingEvasionShowcase;
-        this._pendingEvasionShowcase = null;
-        this._activateEvasionShowcase(nextEv);
-        return;
-      } else {
-        this.showcaseUntil = 0;
-      }
-      this.renderArena();
-      this._scheduleAiIfNeeded();
-    }, durationMs);
-  }
-
-  _activateDefenseShowcase(data, durationMs = 2800) {
-    clearTimeout(this.showcaseTimer);
-    this.defenseShowcase = data;
-    this.showcaseUntil = Date.now() + durationMs;
-    const indices = data.dice.map((_, i) => i);
-    this.renderer.markDiceRolled(indices);
-    this.showcaseTimer = setTimeout(() => {
-      this.defenseShowcase = null;
-      if (this._pendingEvasionShowcase) {
-        const nextEv = this._pendingEvasionShowcase;
-        this._pendingEvasionShowcase = null;
-        this._activateEvasionShowcase(nextEv);
-        return;
-      }
-      this.showcaseUntil = 0;
-      this.renderArena();
-      this._scheduleAiIfNeeded();
-    }, durationMs);
-  }
-
-  _activateEvasionShowcase(evData) {
-    clearTimeout(this.showcaseTimer);
-    clearTimeout(this.evasionRevealTimer);
-    this.cardShowcase = null;
-    this.defenseShowcase = null;
-    const durationMs = evData.goesToDefense ? 2150 : 2500;
-    this.evasionShowcase = { ...evData, revealed: false };
-    this.showcaseUntil = Date.now() + durationMs;
-    this.renderer.markDiceRolled([0]);
-    this.sfx.playDiceRoll(1);
-    this.tg.haptic('medium');
-    this.renderArena();
-
-    this.evasionRevealTimer = setTimeout(() => {
-      this._revealEvasionOutcome();
-    }, 720);
-
-    this.showcaseTimer = setTimeout(() => {
-      this._finishEvasionShowcase();
-    }, durationMs);
-  }
-
-  _revealEvasionOutcome() {
-    if (!this.evasionShowcase || this.evasionShowcase.revealed) return;
-    clearTimeout(this.evasionRevealTimer);
-    this.evasionRevealTimer = null;
-    this.evasionShowcase.revealed = true;
-
-    if (this.dotPlaybackActive && this.dotQueue.length > 0) {
-      const firstDot = this.dotQueue[0];
-      this.visualStateOverride = {
-        actor: firstDot.actor,
-        hp: firstDot.hpBefore,
-        statuses: firstDot.statusesBefore ? { ...firstDot.statusesBefore } : null,
-      };
-    } else {
-      this.visualStateOverride = null;
-    }
-
-    if (this.engine && this.evasionShowcase.combatPayload) {
-      this._playCombatImpact(this.evasionShowcase.combatPayload, this.engine.getState());
-    } else if (this.engine && this.evasionShowcase.goesToDefense) {
-      // Evasion missed -> proceeding to Defense Roll
-      const state = this.engine.getState();
-      const persp = this._currentPerspective(state);
-      const defX = this.evasionShowcase.defender === persp ? 0.25 : 0.75;
-      this.fx.floatText(defX, 0.18, `УКЛ. × (${this.evasionShowcase.roll})`, '#c4b5fd', false);
-      this.sfx.playClick();
-    }
-
-    if (this._pendingMatchEndState && !this.dotPlaybackActive) {
-      const endState = this._pendingMatchEndState;
-      this._pendingMatchEndState = null;
-      this._handleMatchEnd(endState);
-    }
-
-    this.renderArena();
-  }
-
-  _finishEvasionShowcase() {
-    if (this.evasionShowcase && !this.evasionShowcase.revealed) {
-      this._revealEvasionOutcome();
-    }
-    clearTimeout(this.showcaseTimer);
-    clearTimeout(this.evasionRevealTimer);
-    this.showcaseTimer = null;
-    this.evasionRevealTimer = null;
-    this.evasionShowcase = null;
-    this.showcaseUntil = 0;
-
-    if (this.dotPlaybackActive && this.dotQueue.length > 0 && !this.dotTimer) {
-      this.dotTimer = setTimeout(() => this._playNextDotTick(), 550);
-      this.renderArena();
-      return;
-    }
-
-    const restartTimer = this._restartTimerAfterShowcases;
-    const hotseatToast = this._hotseatTurnToastAfterDots;
-    this._restartTimerAfterShowcases = false;
-    if (!this.dotPlaybackActive) {
-      this._hotseatTurnToastAfterDots = null;
-      this.visualStateOverride = null;
-    }
-
-    if (restartTimer && !this.dotPlaybackActive) {
-      this._restartPhaseTimer();
-    }
-    if (hotseatToast && !this.dotPlaybackActive) {
-      this.showToast(hotseatToast);
-    }
-    this.renderArena();
-    this._scheduleAiIfNeeded();
-  }
-
-  _formatCombatBreakdown(combat) {
-    if (!combat) return '';
-    if (combat.skillId === 'breather') {
-      return `Передышка: +${combat.cpGained} CP${combat.attackerHeal ? `, +${combat.attackerHeal} HP` : ''}`;
-    }
-    const parts = [];
-    if (combat.rawDamage > 0) {
-      let math = `Атака ${combat.rawDamage}`;
-      if (combat.evaded) {
-        math += ` → УКЛОНЕНИЕ (куб ${combat.evadeRoll})`;
-      } else {
-        if (combat.evadeRoll != null) {
-          math += ` (Укл. × ${combat.evadeRoll})`;
-        }
-        if (combat.unblockable) {
-          math += ' (неблок.)';
-        } else if (combat.blocked > 0) {
-          math += ` − ${combat.blocked} блок`;
-        } else {
-          math += ' − 0 блок';
-        }
-        if (combat.armorMitigated > 0) {
-          math += ` − ${combat.armorMitigated} Броня`;
-        }
-        math += ` = ${combat.finalDamage} ур.`;
-      }
-      parts.push(math);
-    }
-    if (combat.counterDamage > 0) parts.push(`Ответка -${combat.counterDamage}`);
-    if (combat.defenderHeal > 0) parts.push(`Защ. +${combat.defenderHeal} HP`);
-    if (combat.attackerHeal > 0) parts.push(`Хил +${combat.attackerHeal} HP`);
-    if (combat.cpGained > 0) parts.push(`+${combat.cpGained} CP`);
-    return parts.join(' · ') || 'Эффект применён';
   }
 
   _currentPerspective(state) {
@@ -1387,8 +849,7 @@ class DiceThroneApp {
     if (
       this.isSpectator ||
       this._isBriefingPaused() ||
-      this.dotPlaybackActive ||
-      this._isEvasionBlockingTurn()
+      this.showcases.isBlockingTurn()
     ) {
       return false;
     }
@@ -1403,39 +864,28 @@ class DiceThroneApp {
 
   _onEngineEvent(evt) {
     const { type, payload, state } = evt;
-    const persp = this._currentPerspective(state);
 
     if (type === 'TURN_STARTED') {
       this.renderer.resetTurnSelection();
-      if (this.dotPlaybackActive) {
-        this._restartTimerAfterDots = true;
-        if (this.mode === 'hotseat') {
-          this._hotseatTurnToastAfterDots = `Ход: ${this.playerNames[payload.activePlayer]}`;
-        }
-      } else if (this._isEvasionBlockingTurn()) {
-        this._restartTimerAfterShowcases = true;
-        if (this.mode === 'hotseat') {
-          this._hotseatTurnToastAfterDots = `Ход: ${this.playerNames[payload.activePlayer]}`;
-        }
-      } else {
+      if (!this.showcases.deferTurnStart(this.mode === 'hotseat', this.playerNames[payload.activePlayer])) {
         this._restartPhaseTimer();
         if (this.mode === 'hotseat') {
           this.showToast(`Ход: ${this.playerNames[payload.activePlayer]}`);
         }
       }
     } else if (type === 'UPKEEP_DOT') {
-      this._enqueueUpkeepDot(payload);
+      this.showcases.enqueueUpkeepDot(payload);
     } else if (type === 'DICE_ROLLED') {
-      if (this.dotPlaybackActive) this._clearDotPlayback();
-      if (this.cardShowcase || this.defenseShowcase || this._isEvasionBlockingTurn()) {
-        this._clearShowcases();
+      if (this.showcases.dotPlaybackActive) this.showcases.clearDotPlayback();
+      if (this.showcases.hasCardOrDefenseShowcase() || this.showcases.isEvasionBlockingTurn()) {
+        this.showcases.clearShowcases();
       }
       this.renderer.markDiceRolled(payload.rolledIndices);
       this.sfx.playDiceRoll(payload.rolledIndices.length);
       this.tg.haptic('medium');
     } else if (type === 'CARD_PLAYED') {
-      if (this.dotPlaybackActive) this._clearDotPlayback();
-      if (this._isEvasionBlockingTurn()) this._clearShowcases();
+      if (this.showcases.dotPlaybackActive) this.showcases.clearDotPlayback();
+      if (this.showcases.isEvasionBlockingTurn()) this.showcases.clearShowcases();
       this.sfx.playFate();
       this.tg.haptic('medium');
       this.fx.burst(0.5, 0.36, '#c084fc', 24);
@@ -1455,7 +905,7 @@ class DiceThroneApp {
           tone = 'survived';
         }
         const text = `Куб #${payload.dieIndex + 1}: ${payload.oldVal} (${payload.oldFaceLabel}) → ${payload.newVal} (${payload.newFaceLabel})${statusSuffix}`;
-        this._activateCardShowcase(
+        this.showcases.activateCardShowcase(
           {
             hero: offHero,
             dice: payload.diceSnapshot,
@@ -1482,14 +932,6 @@ class DiceThroneApp {
       // Visible 3D Evasion die roll happens BEFORE Defense Roll!
       const defHero = getHeroById(state.players[payload.defender].heroId);
       const goesToDefense = !payload.evaded && !payload.unblockable;
-      this.visualStateOverride = {
-        actor: payload.defender,
-        hp: state.players[payload.defender].hp,
-        statuses: payload.statusesBefore ? { ...payload.statusesBefore } : null,
-      };
-      this._stopClock();
-      clearTimeout(this.aiTimer);
-
       const evData = {
         hero: defHero,
         defender: payload.defender,
@@ -1501,20 +943,18 @@ class DiceThroneApp {
         skillName: payload.skillName,
         combatPayload: null,
       };
-
-      if (this.cardShowcase) {
-        this._pendingEvasionShowcase = evData;
-      } else {
-        this._activateEvasionShowcase(evData);
-      }
+      this.showcases.scheduleEvasion(
+        evData,
+        payload.defender,
+        state.players[payload.defender].hp,
+        payload.statusesBefore
+      );
     } else if (type === 'DEFENSE_OPENED') {
-      if (this._isEvasionBlockingTurn()) {
-        this._restartTimerAfterShowcases = true;
-      } else {
+      if (!this.showcases.deferDefenseOpen()) {
         this._restartPhaseTimer();
       }
     } else if (type === 'DEFENSE_ROLLED') {
-      if (this._isEvasionBlockingTurn()) this._clearShowcases();
+      if (this.showcases.isEvasionBlockingTurn()) this.showcases.clearShowcases();
       this.sfx.playDiceRoll(payload.dice.length);
       if (payload.outcome.block > 0) {
         this.sfx.playBlock();
@@ -1522,42 +962,20 @@ class DiceThroneApp {
       }
       const defHero = getHeroById(state.players[payload.defender].heroId);
       const fireGained = (payload.outcome.selfStatuses || []).filter((s) => s.id === 'fire_mastery').length;
-      this._pendingDefenseShowcase = {
+      this.showcases.queueDefenseShowcase({
         hero: defHero,
         dice: payload.dice.slice(),
         outcome: payload.outcome,
         summaryText: `Защита: блок ${payload.outcome.block}${payload.outcome.counter ? ` · ответка ${payload.outcome.counter}` : ''}${payload.outcome.heal ? ` · +${payload.outcome.heal} HP` : ''}${payload.outcome.cp ? ` · +${payload.outcome.cp} CP` : ''}${fireGained ? ` · +${fireGained} Огонь` : ''}`,
-      };
+      });
     } else if (type === 'COMBAT_RESOLVED') {
       this.lastCombatAt = Date.now();
-      const breakdown = this._formatCombatBreakdown(payload);
-
-      // Attach combat outcome to the active/pending Evasion showcase (when evasion dodged or attack was unblockable)
-      const activeEv = this.evasionShowcase || this._pendingEvasionShowcase;
-      if (activeEv && !activeEv.goesToDefense) {
-        activeEv.combatPayload = payload;
-        activeEv.finalDamage = payload.finalDamage;
-        activeEv.damageAvoided = payload.evadeDamageAvoided || payload.rawDamage;
-        if (this.visualStateOverride && this.visualStateOverride.actor === payload.defender) {
-          this.visualStateOverride.hp = payload.defenderHpBefore;
-        }
-      } else {
-        if (this._pendingDefenseShowcase) {
-          this._pendingDefenseShowcase.summaryText = breakdown;
-          if (!this.cardShowcase) {
-            const defData = this._pendingDefenseShowcase;
-            this._pendingDefenseShowcase = null;
-            this._activateDefenseShowcase(defData, 2800);
-          }
-        }
-        this._playCombatImpact(payload, state);
-      }
+      const breakdown = this.showcases.formatCombatBreakdown(payload);
+      this.showcases.attachCombatResolved(payload, state, breakdown);
     } else if (type === 'MATCH_ENDED') {
-      this._clearPeerBriefingWait();
+      this.online.clearPeerBriefingWait();
       this._stopClock();
-      if (this.dotPlaybackActive || this._isEvasionBlockingTurn()) {
-        this._pendingMatchEndState = state;
-      } else {
+      if (!this.showcases.deferMatchEnd(state)) {
         this._handleMatchEnd(state);
       }
     }
@@ -1572,7 +990,7 @@ class DiceThroneApp {
     const defX = defIsLeft ? 0.25 : 0.75;
     const atkX = defIsLeft ? 0.75 : 0.25;
     const atkHero = getHeroById(state.players[payload.attacker].heroId);
-    const breakdown = this._formatCombatBreakdown(payload);
+    const breakdown = this.showcases.formatCombatBreakdown(payload);
 
     this.fx.playSpellAnimation(payload.skillId, {
       fromY: 0.44,
@@ -1650,7 +1068,7 @@ class DiceThroneApp {
     const state = this.engine.getState();
 
     if (this.mode === 'online') {
-      const res = this.session.sendAction(type, payload);
+      const res = this.online.sendAction(type, payload);
       if (!res.ok) this.showToast(`Действие недоступно (${res.reason})`);
       return;
     }
@@ -1672,8 +1090,8 @@ class DiceThroneApp {
     if (this.renderer.activeCardId) {
       this.renderer.cancelCardTargeting();
     }
-    if (this.cardShowcase || this.defenseShowcase) {
-      this._clearShowcases();
+    if (this.showcases.hasCardOrDefenseShowcase()) {
+      this.showcases.clearShowcases();
     }
     const state = this.engine.getState();
 
@@ -1725,14 +1143,14 @@ class DiceThroneApp {
 
   _scheduleAiIfNeeded() {
     clearTimeout(this.aiTimer);
-    if (this._isBriefingPaused() || this.dotPlaybackActive || this._isEvasionBlockingTurn()) return;
+    if (this._isBriefingPaused() || this.showcases.isBlockingTurn()) return;
     if (this.mode !== 'ai' || !this.engine) return;
     const st = this.engine.getState();
     if (st.phase === PHASES.MATCH_END) return;
     if (getExpectedActor(st) !== 1) return;
 
     const baseDelay = Date.now() - this.lastCombatAt < 900 ? 1250 : 650;
-    const showcaseWait = this.showcaseUntil > Date.now() ? this.showcaseUntil - Date.now() + 260 : 0;
+    const showcaseWait = this.showcases.getAiWaitMs();
     const delayMs = Math.max(baseDelay, showcaseWait);
     this.aiTimer = setTimeout(() => {
       if (!this.engine || this.mode !== 'ai') return;
@@ -1765,7 +1183,7 @@ class DiceThroneApp {
     if (typeof this.renderer.updateTimer === 'function') {
       this.renderer.updateTimer(
         this.turnTimer.sample(Date.now(), false),
-        state.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase
+        state.phase === PHASES.REACTION_WINDOW && !this.showcases.hasCardOrDefenseShowcase()
       );
     }
 
@@ -1798,10 +1216,10 @@ class DiceThroneApp {
           return;
         }
         // In Online 1v1, if remote peer froze past grace buffer, advance deterministically
-        if (this.mode === 'online' && !this.isSpectator && this.session) {
+        if (this.mode === 'online' && !this.isSpectator) {
           const expected = getExpectedActor(cur);
           if (expected !== null) {
-            this.session.sendTimeoutAuto(expected);
+            this.online.sendTimeoutAuto(expected);
             return;
           }
         }
@@ -1809,7 +1227,7 @@ class DiceThroneApp {
 
       const displaySample = this.turnTimer.sample(Date.now(), false);
       const inReaction =
-        cur.phase === PHASES.REACTION_WINDOW && !this.cardShowcase && !this.defenseShowcase;
+        cur.phase === PHASES.REACTION_WINDOW && !this.showcases.hasCardOrDefenseShowcase();
       if (typeof this.renderer.updateTimer === 'function') {
         this.renderer.updateTimer(displaySample, inReaction);
       } else {
@@ -1893,21 +1311,9 @@ class DiceThroneApp {
       isTelegram: this.tg.isTelegram,
       mode: this.mode,
       unreadChat: this.unreadChat,
-      reconnectInfo: this.reconnectInfo,
-      briefingPause: this.waitingForPeerBriefing
-        ? {
-            active: true,
-            remainingSec: this.briefingWaitRemainingSec,
-            isSpectator: this.isSpectator,
-          }
-        : null,
-      cardShowcase: this.cardShowcase,
-      defenseShowcase: this.defenseShowcase,
-      evasionShowcase: this.evasionShowcase,
-      visualStateOverride: this.visualStateOverride,
-      activeDotBanner: this.activeDotBanner,
-      dotPlaybackActive: this.dotPlaybackActive,
-      evasionBlocking: this._isEvasionBlockingTurn(),
+      reconnectInfo: this.online.reconnectInfo,
+      briefingPause: this.online.getBriefingPauseProps(this.isSpectator),
+      ...this.showcases.getRenderProps(),
     });
   }
 
