@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#141110" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DICE THRONE: ДУЭЛИ</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./css/tokens.css?v=0.7.22" />
+  <link rel="stylesheet" href="./css/base.css?v=0.7.22" />
+  <link rel="stylesheet" href="./css/home-lobby.css?v=0.7.22" />
+  <link rel="stylesheet" href="./css/arena.css?v=0.7.22" />
+  <link rel="stylesheet" href="./css/modals.css?v=0.7.22" />
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/app.js": "./js/app.js?v=0.7.22",
+      "./js/assets/asset-store.js": "./js/assets/asset-store.js?v=0.7.22",
+      "./js/audio/sfx.js": "./js/audio/sfx.js?v=0.7.22",
+      "./js/data/arenas.js": "./js/data/arenas.js?v=0.7.22",
+      "./js/data/cards.js": "./js/data/cards.js?v=0.7.22",
+      "./js/data/heroes.js": "./js/data/heroes.js?v=0.7.22",
+      "./js/data/presets.js": "./js/data/presets.js?v=0.7.22",
+      "./js/data/statuses.js": "./js/data/statuses.js?v=0.7.22",
+      "./js/engine/actions.js": "./js/engine/actions.js?v=0.7.22",
+      "./js/engine/ai-bot.js": "./js/engine/ai-bot.js?v=0.7.22",
+      "./js/engine/clock.js": "./js/engine/clock.js?v=0.7.22",
+      "./js/engine/combo-matcher.js": "./js/engine/combo-matcher.js?v=0.7.22",
+      "./js/engine/commit-reveal.js": "./js/engine/commit-reveal.js?v=0.7.22",
+      "./js/engine/game-engine.js": "./js/engine/game-engine.js?v=0.7.22",
+      "./js/engine/rng.js": "./js/engine/rng.js?v=0.7.22",
+      "./js/net/chat-lobby.js": "./js/net/chat-lobby.js?v=0.7.22",
+      "./js/net/crypto-room.js": "./js/net/crypto-room.js?v=0.7.22",
+      "./js/net/room-codec.js": "./js/net/room-codec.js?v=0.7.22",
+      "./js/net/session-manager.js": "./js/net/session-manager.js?v=0.7.22",
+      "./js/net/transport-wss.js": "./js/net/transport-wss.js?v=0.7.22",
+      "./js/platform/telegram.js": "./js/platform/telegram.js?v=0.7.22",
+      "./js/render/dice-renderer.js": "./js/render/dice-renderer.js?v=0.7.22",
+      "./js/render/particles.js": "./js/render/particles.js?v=0.7.22",
+      "./js/render/scene-renderer.js": "./js/render/scene-renderer.js?v=0.7.22",
+      "./js/storage/save-store.js": "./js/storage/save-store.js?v=0.7.22",
+      "./js/ui/card-inspector.js": "./js/ui/card-inspector.js?v=0.7.22",
+      "./js/ui/dom-utils.js": "./js/ui/dom-utils.js?v=0.7.22",
+      "./js/ui/duel-lobby.js": "./js/ui/duel-lobby.js?v=0.7.22",
+      "./js/ui/online-controller.js": "./js/ui/online-controller.js?v=0.7.22",
+      "./js/ui/showcase-controller.js": "./js/ui/showcase-controller.js?v=0.7.22",
+      "./js/ui/tutorial.js": "./js/ui/tutorial.js?v=0.7.22"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app-shell">
+    <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+    <!-- Soft SW / Version Mismatch Update Banner -->
+    <div id="update-banner" class="update-banner" role="status">
+      <span id="update-banner-text">Доступно обновление игры</span>
+      <button id="btn-update-reload" type="button" class="btn btn-amber btn-sm">Обновить</button>
+    </div>
+
+    <!-- =================== HOME SCREEN =================== -->
+    <section id="screen-home" class="screen active" aria-label="Главное меню">
+      <div class="home-arch-frame">
+        <div class="home-hero">
+          <div class="home-vs-emblem">
+            <img src="./assets/art/home_emblem.jpg" alt="Bone &amp; Ash" class="home-emblem-img" />
+          </div>
+          <h1 class="home-title">DICE THRONE: ДУЭЛИ</h1>
+          <p class="home-subtitle">Тёмный гримуар · Покер на костях 1v1</p>
+        </div>
+
+        <div id="preset-switch" class="preset-switch" role="group" aria-label="Режим дуэли">
+          <button type="button" class="preset-btn active" data-preset-id="classic">
+            <strong>Классик</strong>
+            <span>30 HP · 45с</span>
+          </button>
+          <button type="button" class="preset-btn" data-preset-id="blitz">
+            <strong>Блиц</strong>
+            <span>22 HP · 25с</span>
+          </button>
+        </div>
+
+        <div class="home-actions">
+          <button id="btn-mode-online" type="button" class="btn home-plaque home-plaque-ember">
+            <span class="plaque-rivet plaque-rivet-tl" aria-hidden="true"></span>
+            <span class="plaque-rivet plaque-rivet-tr" aria-hidden="true"></span>
+            <span class="plaque-rivet plaque-rivet-bl" aria-hidden="true"></span>
+            <span class="plaque-rivet plaque-rivet-br" aria-hidden="true"></span>
+            <span class="plaque-ico-well" aria-hidden="true">
+              <svg class="ico"><use href="#ui-share"></use></svg>
+            </span>
+            <span class="plaque-label-col">
+              <strong>Дуэль 1v1 в чат</strong>
+              <small>Создать запечатанный стол</small>
+            </span>
+          </button>
+
+          <div class="home-card-row">
+            <button id="btn-mode-ai" type="button" class="btn home-plaque home-plaque-iron">
+              <span class="plaque-rivet plaque-rivet-tl" aria-hidden="true"></span>
+              <span class="plaque-rivet plaque-rivet-tr" aria-hidden="true"></span>
+              <span class="plaque-rivet plaque-rivet-bl" aria-hidden="true"></span>
+              <span class="plaque-rivet plaque-rivet-br" aria-hidden="true"></span>
+              <span class="plaque-ico-well" aria-hidden="true">
+                <svg class="ico"><use href="#skill-swords"></use></svg>
+              </span>
+              <span class="plaque-label-col">
+                <strong>Против AI</strong>
+                <small>Тренировка</small>
+              </span>
+            </button>
+            <button id="btn-mode-hotseat" type="button" class="btn home-plaque home-plaque-oak">
+              <span class="plaque-rivet plaque-rivet-tl" aria-hidden="true"></span>
+              <span class="plaque-rivet plaque-rivet-tr" aria-hidden="true"></span>
+              <span class="plaque-rivet plaque-rivet-bl" aria-hidden="true"></span>
+              <span class="plaque-rivet plaque-rivet-br" aria-hidden="true"></span>
+              <span class="plaque-ico-well" aria-hidden="true">
+                <svg class="ico"><use href="#ui-dice-bone"></use></svg>
+              </span>
+              <span class="plaque-label-col">
+                <strong>На 1 экране</strong>
+                <small>Горячий стул</small>
+              </span>
+            </button>
+          </div>
+
+          <button id="btn-home-tutorial" type="button" class="btn btn-guide-card home-plaque-parchment">
+            <span class="plaque-rivet plaque-rivet-tl" aria-hidden="true"></span>
+            <span class="plaque-rivet plaque-rivet-tr" aria-hidden="true"></span>
+            <span class="plaque-rivet plaque-rivet-bl" aria-hidden="true"></span>
+            <span class="plaque-rivet plaque-rivet-br" aria-hidden="true"></span>
+            <span class="parchment-ico-well" aria-hidden="true">
+              <svg class="ico"><use href="#ui-book"></use></svg>
+            </span>
+            <span class="guide-card-text">
+              <strong>Инструкция и герои</strong>
+              <span>Правила · 4 героя · Карты CP</span>
+            </span>
+          </button>
+
+          <div id="home-chat-tables" class="chat-tables-box" style="display:none" aria-label="Открытые столы чата">
+            <div class="chat-tables-head">
+              <span class="chat-tables-title">Открытые столы чата</span>
+              <span id="home-chat-tables-status" class="chat-tables-status">поиск...</span>
+            </div>
+            <div id="home-chat-tables-list" class="chat-tables-list"></div>
+          </div>
+        </div>
+
+        <div class="join-box">
+          <input id="input-join-token" class="join-input" type="text" placeholder="Код комнаты или ?startapp=..." autocomplete="off" />
+          <button id="btn-join-token" type="button" class="btn btn-join-iron btn-sm">Войти</button>
+        </div>
+
+        <div class="home-footer">
+          <span id="home-stats">Побед: 0 · Поражений: 0</span>
+          <span class="home-footer-right">
+            <span id="home-version">v0.7.22</span>
+            <button id="btn-home-refresh" type="button" class="home-refresh-btn" title="Сбросить кэш и обновить игру">Обновить</button>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================== OFFLINE / HOTSEAT HERO PICK =================== -->
+    <section id="screen-pick" class="screen" aria-label="Выбор героя">
+      <div class="topbar-nav">
+        <button id="btn-pick-back" type="button" class="btn btn-ghost btn-sm">Назад</button>
+        <h2 id="pick-title" class="screen-heading">Выбор героя</h2>
+        <span style="width:54px"></span>
+      </div>
+      <p id="pick-subtitle" class="pick-subtitle">Выберите чемпиона для дуэли</p>
+      <div id="pick-hero-cards" class="hero-cards"></div>
+    </section>
+
+    <!-- =================== ONLINE DUEL LOBBY =================== -->
+    <section id="screen-lobby" class="screen" aria-label="Лобби живой дуэли">
+      <div class="topbar-nav">
+        <button id="btn-lobby-leave" type="button" class="btn btn-ghost btn-sm">Выйти</button>
+        <h2 class="screen-heading">Живая дуэль 1v1</h2>
+        <span id="lobby-preset-badge" class="net-pill">Классик</span>
+      </div>
+
+      <div class="lobby-panel">
+        <div class="lobby-status-row">
+          <span class="net-pill">
+            <span id="lobby-net-dot" class="net-dot connecting"></span>
+            <span id="lobby-net-label">Подключение к реле...</span>
+          </span>
+        </div>
+
+        <div id="lobby-slots" class="lobby-slots"></div>
+
+        <div class="lobby-token-box">
+          <span id="lobby-token-text" class="lobby-token-text">---</span>
+          <button id="btn-lobby-copy" type="button" class="btn btn-ghost btn-sm">
+            <svg class="ico" aria-hidden="true"><use href="#ui-copy"></use></svg>
+            <span>Код</span>
+          </button>
+        </div>
+
+        <button id="btn-lobby-share" type="button" class="btn btn-grimoire">
+          <svg class="ico" aria-hidden="true"><use href="#ui-share"></use></svg>
+          <span>Бросить вызов в чат</span>
+        </button>
+      </div>
+
+      <div id="lobby-server-full" class="lobby-panel lobby-alert-panel" style="display:none" role="alert">
+        <strong class="lobby-alert-title">Сервер онлайн-дуэлей переполнен</strong>
+        <span id="lobby-server-full-text" class="pick-subtitle">Свободных слотов на онлайн-сервере сейчас нет (код 4029). Попробуйте позже или сыграйте офлайн против AI.</span>
+        <div class="lobby-alert-actions">
+          <button id="btn-server-full-ai" type="button" class="btn btn-grimoire btn-sm">Против AI</button>
+          <button id="btn-server-full-retry" type="button" class="btn btn-ghost btn-sm">Повторить</button>
+        </div>
+      </div>
+
+      <div id="lobby-spectator-note" class="lobby-panel" style="display:none">
+        <span class="pick-subtitle">Стол занят двумя дуэлянтами — вы подключены как зритель.</span>
+        <button id="btn-spectator-new" type="button" class="btn btn-ghost btn-sm">Создать свой стол</button>
+      </div>
+
+      <div id="lobby-hero-wrap" class="lobby-panel" style="display:none">
+        <p id="lobby-hero-hint" class="pick-subtitle">Слепой выбор героя</p>
+        <div id="lobby-hero-cards" class="hero-cards"></div>
+      </div>
+    </section>
+
+    <!-- =================== ARENA — DARK GRIMOIRE (2_dark_grimoire_v2.jpg) =================== -->
+    <section id="screen-arena" class="screen" aria-label="Арена дуэли">
+      <div id="spell-banner" class="spell-banner" aria-live="polite">
+        <div id="spell-banner-title" class="spell-banner-title"></div>
+        <div id="spell-banner-sub" class="spell-banner-sub"></div>
+      </div>
+
+      <!-- 1. Top Gothic VS Banner (exact match to 2_dark_grimoire_v2.jpg) -->
+      <div class="vs-header">
+        <div class="vs-banner-bar" aria-hidden="true"></div>
+        <div id="vs-card-left" class="player-card left"></div>
+        <div id="emote-bubble-left" class="emote-bubble left"></div>
+
+        <div class="vs-center">
+          <div class="vs-timer-wrap">
+            <span id="vs-timer" class="vs-timer-badge" aria-label="Таймер хода"></span>
+          </div>
+          <div class="vs-medallion-wrap" aria-hidden="true">
+            <svg class="vs-medallion-svg"><use href="#ui-vs-medallion"></use></svg>
+          </div>
+          <div class="round-ribbon-wrap">
+            <svg class="round-ribbon-svg" aria-hidden="true"><use href="#ui-round-ribbon"></use></svg>
+            <span id="vs-round-label" class="round-ribbon-text">РАУНД 1</span>
+          </div>
+        </div>
+
+        <div id="vs-card-right" class="player-card right"></div>
+        <div id="emote-bubble-right" class="emote-bubble right"></div>
+      </div>
+
+      <!-- 2. Candlelit Oak Tavern Board + Real 3D Spinning Bone Dice -->
+      <div class="dice-stage">
+        <span class="candle-flicker tl" aria-hidden="true"></span>
+        <span class="candle-flicker tr" aria-hidden="true"></span>
+        <span class="candle-flicker bl" aria-hidden="true"></span>
+        <span class="candle-flicker br" aria-hidden="true"></span>
+
+        <div id="spectator-pill" class="spectator-pill">
+          <svg class="ico" aria-hidden="true"><use href="#ui-eye"></use></svg>
+          <span>Режим зрителя — прямой эфир</span>
+        </div>
+        <div id="reconnect-banner" class="reconnect-banner">
+          <span id="reconnect-text">Соперник переподключается...</span>
+          <button id="btn-claim-win" type="button" class="btn btn-amber btn-sm" style="display:none">Засчитать победу</button>
+        </div>
+
+        <div id="briefing-pause-banner" class="briefing-pause-banner" role="status" aria-live="polite">
+          <div class="briefing-pause-head">
+            <span class="briefing-pause-dot" aria-hidden="true"></span>
+            <span id="briefing-pause-title" class="briefing-pause-title">ПАУЗА · ОЖИДАНИЕ СОПЕРНИКА</span>
+            <span id="briefing-pause-timer" class="briefing-pause-timer">1:00</span>
+          </div>
+          <span id="briefing-pause-sub" class="briefing-pause-sub">Соперник изучает правила — таймер хода на паузе. Пока можно посмотреть скиллы и Книгу.</span>
+        </div>
+
+        <span id="stage-title" class="stage-phase-pill">ВАШ ХОД • БРОСОК (0/3)</span>
+
+        <div id="reaction-bar" class="reaction-bar">
+          <div class="reaction-row">
+            <span id="reaction-text">Окно реакции!</span>
+            <span id="reaction-timer-text">7с</span>
+          </div>
+          <div class="reaction-track">
+            <div id="reaction-fill" class="reaction-fill" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div id="dice-row" class="dice-row"></div>
+
+        <div id="stage-sub-info" class="stage-sub-info"></div>
+
+        <div id="card-picker-bar" class="card-picker-bar">
+          <span id="card-picker-label">Выберите куб:</span>
+          <div class="card-picker-btns">
+            <button id="btn-card-minus" type="button" class="btn btn-crimson btn-sm">-1</button>
+            <button id="btn-card-plus" type="button" class="btn btn-jade btn-sm">+1</button>
+            <button id="btn-card-confirm" type="button" class="btn btn-amber btn-sm" style="display:none">Применить</button>
+            <button id="btn-card-cancel" type="button" class="btn btn-ghost btn-sm">Отмена</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. FULL-WIDTH 6 Weathered Parchment Skill Strips -->
+      <div class="skills-panel">
+        <div id="skill-rows" class="skill-rows"></div>
+      </div>
+
+      <!-- 4. Primary Action Row (Roll + CP) with overlapping 5-Emote Reaction Bar -->
+      <div class="action-slot">
+        <div class="cta-stack">
+          <button id="btn-primary-cta" type="button" class="btn btn-grimoire">БРОСИТЬ КУБЫ</button>
+          <button id="btn-action-cards" type="button" class="btn btn-cp-action" title="Тактические карты CP">
+            <svg class="ico" aria-hidden="true"><use href="#ui-cards"></use></svg>
+            <span>CP (6)</span>
+          </button>
+        </div>
+        <div id="emote-bar" class="emote-bar" role="toolbar" aria-label="Реакции персонажа"></div>
+      </div>
+
+      <!-- 5. Bottom 3-Icon Iron Dock (КНИГА | ЧАТ | МЕНЮ) -->
+      <div class="bottom-dock">
+        <button id="btn-dock-book" type="button" class="dock-btn" title="Книга умений">
+          <svg class="ico" aria-hidden="true"><use href="#ui-book"></use></svg>
+          <span>КНИГА</span>
+        </button>
+        <button id="btn-dock-chat" type="button" class="dock-btn" title="Реакции персонажа">
+          <svg class="ico" aria-hidden="true"><use href="#ui-chat"></use></svg>
+          <span>ЧАТ</span>
+        </button>
+        <button id="btn-dock-settings" type="button" class="dock-btn" aria-label="Настройки" title="Настройки">
+          <svg class="ico" aria-hidden="true"><use href="#ui-gear"></use></svg>
+          <span>МЕНЮ</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- =================== INSPECTOR / BOOK / CARDS MODAL =================== -->
+    <div id="modal-inspector" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 id="inspector-title" class="modal-title">Справка</h3>
+        <div id="inspector-body" class="modal-body"></div>
+        <button id="btn-inspector-close" type="button" class="btn btn-plaque btn-plaque-iron">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- =================== SETTINGS / PAUSE MODAL =================== -->
+    <div id="modal-menu" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 class="modal-title">Настройки дуэли</h3>
+        <div class="modal-body">
+          <p style="margin:0">Тап по кубу заковывает его в цепи. Клик по любой полоске скилла открывает подробности.</p>
+        </div>
+        <button id="btn-menu-tutorial" type="button" class="btn btn-plaque btn-plaque-parchment">Интерактивная инструкция</button>
+        <button id="btn-menu-sound" type="button" class="btn btn-plaque btn-plaque-iron">Звук: Вкл</button>
+        <button id="btn-menu-refresh" type="button" class="btn btn-plaque btn-plaque-iron">Обновить игру (сброс кэша)</button>
+        <button id="btn-menu-resign" type="button" class="btn btn-plaque btn-plaque-danger">Сдаться</button>
+        <button id="btn-menu-home" type="button" class="btn btn-plaque btn-plaque-oak">Выйти в меню</button>
+        <button id="btn-menu-close" type="button" class="btn btn-plaque btn-plaque-ember">Продолжить</button>
+      </div>
+    </div>
+
+    <!-- =================== INTERACTIVE BRIEFING / TUTORIAL MODAL (60s) =================== -->
+    <div id="modal-tutorial" class="modal-backdrop tutorial-backdrop" role="dialog" aria-modal="true" aria-label="Интерактивная инструкция">
+      <div id="tutorial-card" class="modal-card tutorial-card"></div>
+    </div>
+
+    <!-- =================== MATCH END MODAL =================== -->
+    <div id="modal-end" class="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3 id="end-title" class="modal-title">Победа!</h3>
+        <div id="end-subtitle" class="modal-body"></div>
+        <div id="end-stats" class="stats-grid"></div>
+        <button id="btn-end-rematch" type="button" class="btn btn-plaque btn-plaque-ember">Реванш</button>
+        <button id="btn-end-home" type="button" class="btn btn-plaque btn-plaque-iron">В главное меню</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status"></div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=0.7.22"></script>
+</body>
+</html>
